@@ -2,6 +2,10 @@ name = "success-path-library"
 main = "worker.js"
 compatibility_date = "2025-01-01"
 
+# Logo, icons, manifest – assets/ folder se serve hote hain (/logo.png, /favicon.png ...)
+[assets]
+directory = "./assets"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "library-db"

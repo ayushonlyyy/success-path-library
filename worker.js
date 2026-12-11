@@ -1,4 +1,5 @@
 // The Success Path Library - single Cloudflare Worker (site + API + admin)
+// Static files (logo, icons, manifest) assets/ folder se serve hote hain.
 // Bindings: DB (D1). Secrets: ADMIN_TOKEN, TG_TOKEN, TG_CHAT_ID
 const SL = ['6 AM – 12 PM', '12 PM – 6 PM'];
 const TOTAL = 30, PHONE = '919031723800';
@@ -36,7 +37,7 @@ async function book(b, env, ctx, admin) {
 export default {
   async fetch(req, env, ctx) {
     const p = new URL(req.url).pathname, post = req.method === 'POST';
-    if (p === '/') return H(HOME);
+    if (p === '/') return H(HOME.replace(/__O__/g, new URL(req.url).origin));
     if (p === '/admin') return H(ADMIN);
     try {
       if (p === '/api/seats') return J((await env.DB.prepare('SELECT seat,slots,status FROM bookings WHERE ' + ACTIVE).all()).results);
@@ -69,108 +70,381 @@ export default {
   },
 };
 
-const CSS = `
-:root{--bg:#f4f6fb;--cd:#fff;--tx:#161b33;--mu:#667;--ac:#3a46c9;--ac2:#fff;--bd:#dfe3f0;--ok:#16a34a;--pt:#f59e0b;--no:#dc2626}
-[data-t=dark]{--bg:#0d1020;--cd:#171b33;--tx:#e8ebff;--mu:#9aa3c7;--ac:#8c97ff;--ac2:#0d1020;--bd:#2a3054}
-*{box-sizing:border-box;margin:0}html{scroll-behavior:smooth}
-body{font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);transition:background .3s,color .3s}
-.w{max-width:560px;margin:auto;padding:16px}
-button,input,select,textarea{font:inherit;color:inherit}
-.btn{background:var(--ac);color:var(--ac2);border:0;border-radius:12px;padding:12px 18px;font-weight:600;cursor:pointer;transition:transform .15s,opacity .2s}
-.btn:active{transform:scale(.97)}.btn.g{background:transparent;color:var(--ac);border:1.5px solid var(--ac)}
-.cd{background:var(--cd);border:1px solid var(--bd);border-radius:16px;padding:16px;margin-top:14px}
-input,select,textarea{width:100%;padding:12px;border-radius:10px;border:1.5px solid var(--bd);background:var(--bg);margin-top:8px;outline:0;transition:border .2s}
-input:focus,select:focus,textarea:focus,button:focus-visible{border-color:var(--ac);outline:2px solid var(--ac);outline-offset:2px}
-h2{font-size:1.05rem;margin-bottom:4px}.mu{color:var(--mu);font-size:.9rem}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}`;
 
-const HOME = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>The Success Path Library – Belsand, Sitamarhi</title><meta name="description" content="Seat dekhiye aur reserve kijiye – The Success Path Library, Kothi Chowk, Belsand.">
+// ---------- UI (shared styles, icons, pages) ----------
+const IC = (p) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
+const I = {
+  phone: IC('<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>'),
+  pin: IC('<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>'),
+  moon: IC('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'),
+  sun: IC('<circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>'),
+  chat: IC('<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>'),
+  wind: IC('<path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/>'),
+  zap: IC('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>'),
+  mute: IC('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'),
+  clock: IC('<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>'),
+  sparkle: IC('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>'),
+  arrow: IC('<path d="M5 12h14M12 5l7 7-7 7"/>'),
+  seat: IC('<path d="M5 11V7a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v4"/><path d="M3 11a2 2 0 0 1 2 2v3h14v-3a2 2 0 1 1 4 0v5H1v-5a2 2 0 0 1 2-2z" transform="translate(0 -1)"/><path d="M5 20v2M19 20v2"/>'),
+  logout: IC('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
+  alert: IC('<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>'),
+};
+
+const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">';
+const HEAD = '<meta name="theme-color" content="#0b2860"><link rel="icon" type="image/png" href="/favicon.png"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">' + FONT;
+
+const CSS = `
+:root{--bg:#f3f6fc;--cd:#fff;--tx:#0e1938;--mu:#5a6590;--ac:#0b2860;--ac2:#fff;--gold:#fbb117;--bd:#e1e7f5;--ok:#16a34a;--pt:#f59e0b;--no:#e11d48;--pu:#7c6ff0;--sh:0 18px 40px -22px rgba(11,40,96,.35);--ease:cubic-bezier(.2,.9,.3,1)}
+[data-t=dark]{--bg:#070d1f;--cd:#0e1730;--tx:#eaf0ff;--mu:#93a0c8;--ac:#fbb117;--ac2:#0b1a40;--bd:#1d2a4e;--sh:0 18px 40px -22px #000}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{font:16px/1.55 'Plus Jakarta Sans',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);transition:background .4s,color .4s;overflow-x:hidden}
+body.lock{overflow:hidden}
+.w{max-width:1080px;margin:auto;padding:0 18px}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:inherit}.ic{width:1.15em;height:1.15em;flex:none}
+.btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--ac);color:var(--ac2);border:0;border-radius:14px;padding:13px 20px;font-weight:700;cursor:pointer;text-decoration:none;transition:transform .2s var(--ease),box-shadow .25s,opacity .2s;box-shadow:0 10px 22px -12px var(--ac)}
+.btn:hover{transform:translateY(-2px);box-shadow:0 16px 28px -14px var(--ac)}.btn:active{transform:scale(.97)}
+.btn.g{background:transparent;color:var(--tx);border:1.5px solid var(--bd);box-shadow:none}.btn.g:hover{border-color:var(--ac);color:var(--ac)}
+.btn.gold{background:linear-gradient(135deg,#ffc94d,#fbb117);color:#0b2860;box-shadow:0 12px 26px -10px #fbb117aa}
+.btn.wa{background:#16a34a;color:#fff;box-shadow:0 10px 22px -12px #16a34a}
+.btn.sm{padding:8px 13px;font-size:.85rem;border-radius:11px}.btn.blk{width:100%}
+.btn:disabled{opacity:.6;pointer-events:none}
+.btn.ld:after{content:"";width:16px;height:16px;border-radius:50%;border:2.5px solid currentColor;border-right-color:transparent;animation:spin .7s linear infinite}
+.rp{position:absolute;border-radius:50%;background:#fff6;transform:scale(0);animation:rip .6s ease-out forwards;pointer-events:none}
+@keyframes rip{to{transform:scale(1);opacity:0}}@keyframes spin{to{transform:rotate(360deg)}}
+.cd{background:var(--cd);border:1px solid var(--bd);border-radius:24px;padding:20px;box-shadow:var(--sh);transition:background .4s,border-color .4s,transform .3s var(--ease)}
+label{display:block;font-size:.8rem;font-weight:600;color:var(--mu);margin-top:14px}
+input,select,textarea{width:100%;padding:13px 14px;border-radius:13px;border:1.5px solid var(--bd);background:var(--bg);margin-top:6px;outline:0;transition:border-color .2s,box-shadow .2s,background .4s}
+input:focus,select:focus,textarea:focus{border-color:var(--ac);box-shadow:0 0 0 4px color-mix(in srgb,var(--ac) 18%,transparent)}
+input.bad{border-color:var(--no);animation:shake .35s}
+@keyframes shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+button:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+h1,h2,h3{line-height:1.15;letter-spacing:-.02em}.mu{color:var(--mu)}
+.rv{opacity:1}.js .rv{opacity:0;transform:translateY(26px);transition:opacity .8s var(--ease),transform .8s var(--ease);transition-delay:var(--rd,0s)}.js .rv.in{opacity:1;transform:none}
+.err{color:var(--no);font-size:.88rem;min-height:1.3em;margin-top:10px;font-weight:500}
+#toasts{position:fixed;left:0;right:0;bottom:22px;display:flex;flex-direction:column;align-items:center;gap:8px;z-index:200;pointer-events:none;padding:0 14px}
+.toast{background:#0b2860;color:#fff;padding:12px 18px;border-radius:14px;font-weight:600;font-size:.92rem;box-shadow:0 16px 36px -12px #0008;animation:tin .45s var(--ease) both;display:flex;gap:8px;align-items:center}
+.toast.bad{background:#be123c}.toast.out{animation:tout .35s forwards}
+@keyframes tin{from{opacity:0;transform:translateY(20px) scale(.92)}}@keyframes tout{to{opacity:0;transform:translateY(10px)}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}`;
+
+const HOME = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>The Success Path Library – Belsand, Sitamarhi</title>
+<meta name="description" content="Seat dekhiye aur reserve kijiye – The Success Path Library, Kothi Chowk, Belsand, Sitamarhi. Shaant mahaul, padhai ke liye.">
+<meta property="og:title" content="The Success Path Library"><meta property="og:description" content="Live seat availability aur online seat request – Kothi Chowk, Belsand."><meta property="og:image" content="__O__/og-image.png"><meta property="og:type" content="website">
+${HEAD}
+<script>document.documentElement.classList.add('js');try{document.documentElement.dataset.t=localStorage.t||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
+<noscript><style>#sp{display:none!important}</style></noscript>
 <style>${CSS}
-header{display:flex;align-items:center;gap:14px;padding:8px 0}
-#logo{width:58px;height:58px;border-radius:16px;background:#fff;color:#0b2860;border:1px solid var(--bd);display:grid;place-items:center;font-weight:800;font-size:1.2rem;overflow:hidden;flex:none}
-#logo img{width:100%;height:100%;object-fit:contain}
-h1{font-size:1.35rem;line-height:1.2}#tg{margin-left:auto;background:none;border:1.5px solid var(--bd);border-radius:50%;width:40px;height:40px;cursor:pointer}
-.big{display:flex;align-items:baseline;gap:8px;margin-top:6px}.big b{font-size:3rem;line-height:1;color:var(--ac);font-variant-numeric:tabular-nums}
-#ch{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px;scrollbar-width:none}
-#ch button{flex:none;border:1.5px solid var(--bd);background:var(--cd);border-radius:99px;padding:8px 14px;cursor:pointer;transition:.2s}
-#ch button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac)}
-.row{display:flex;gap:8px;justify-content:center;margin:8px 0}.row i{width:18px}
-.seat{width:44px;height:44px;border-radius:12px 12px 6px 6px;border:0;font-weight:700;color:#fff;cursor:pointer;animation:pop .45s cubic-bezier(.3,1.6,.5,1) both;transition:transform .15s,background .3s}
-.seat:hover{transform:translateY(-3px)}.free{background:var(--ok)}.pend{background:var(--pt)}.part{background:#7c6ff0}.busy{background:var(--no);opacity:.85}
-.it2{display:flex;justify-content:space-between;padding:9px 0;border-top:1px solid var(--bd)}.freec{color:var(--ok)}.pendc{color:var(--pt)}.busyc{color:var(--no)}
-@keyframes pop{from{opacity:0;transform:scale(.4) translateY(10px)}}
-.lg{display:flex;gap:14px;justify-content:center;font-size:.8rem;color:var(--mu);margin-top:10px}.lg s{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;text-decoration:none}
-.pr{display:flex;gap:10px}.pr div{flex:1;text-align:center;padding:12px;border-radius:12px;background:var(--bg)}.pr b{display:block;font-size:1.5rem;color:var(--ac)}
-#ov{position:fixed;inset:0;background:#0007;opacity:0;pointer-events:none;transition:.3s;z-index:5}#ov.on{opacity:1;pointer-events:auto}
-#sh{position:fixed;left:0;right:0;bottom:0;max-width:560px;margin:auto;background:var(--cd);border-radius:22px 22px 0 0;padding:20px;transform:translateY(105%);transition:transform .4s cubic-bezier(.2,.9,.3,1);z-index:6;max-height:90vh;overflow:auto}
-#sh.on{transform:none}#er{color:var(--no);font-size:.9rem;margin-top:8px;min-height:1.2em}
-footer{text-align:center;padding:28px 0 40px;color:var(--mu);font-size:.85rem}footer a{color:var(--ac)}</style></head><body><div class="w">
-<header><div id="logo">SP</div><h1>The Success Path Library</h1><button id="tg" onclick="th()" aria-label="Theme">◐</button></header>
-<div class="cd"><div class="mu">Abhi free seats</div><div class="big"><b id="cnt">–</b><span class="mu">/ 30</span></div>
-<div class="mu" style="margin-top:12px">Pehle time chuniye</div><div id="ch"></div><div id="map"></div>
-<div class="lg"><span><s style="background:var(--ok)"></s>Free</span><span><s style="background:var(--pt)"></s>Pending</span><span><s style="background:var(--no)"></s>Occupied</span><span><s style="background:#7c6ff0"></s>Aadha booked</span></div></div>
-<div class="cd"><h2>Fees</h2><div class="pr"><div><b>₹300</b><span class="mu">6 ghante</span></div><div><b>₹600</b><span class="mu">24 ghante</span></div></div></div>
-<div class="cd"><h2>Library se baat kijiye</h2><p class="mu">Kothi Chowk, Belsand, Sitamarhi</p>
-<div class="pr" style="margin-top:10px"><a class="btn" style="text-align:center;text-decoration:none" href="tel:+919031723800">Call karein</a><a class="btn g" style="text-align:center;text-decoration:none" href="https://wa.me/${PHONE}">WhatsApp</a></div>
-<button class="btn g" style="width:100%;margin-top:10px" onclick="cm()">Complaint likhein</button></div>
-<footer><b>The Success Path Library</b><br>Kothi Chowk, Belsand, Sitamarhi<br><a href="tel:+919031723800">+91 90317 23800</a><br><br>© 2026 All rights reserved</footer></div>
-<div id="ov" onclick="cl()"></div><div id="sh"></div>
+/* splash */
+#sp{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:radial-gradient(circle at 50% 38%,#16398a 0,#0b2860 45%,#050f2b 100%);transition:opacity .7s ease,visibility .7s,transform .9s cubic-bezier(.7,0,.2,1)}
+#sp.out{opacity:0;visibility:hidden;transform:scale(1.12)}
+.sp-in{text-align:center;color:#fff;padding:20px}
+.sp-w{position:relative;width:min(78vw,360px);margin:auto}
+.sp-w:before,.sp-w:after{content:"";position:absolute;inset:-10px;border-radius:40px;border:2px solid #fbb11777;animation:ring 2.4s ease-out infinite}.sp-w:after{animation-delay:1.2s}
+.sp-c{position:relative;overflow:hidden;background:#fff;border-radius:30px;padding:22px 20px 14px;box-shadow:0 40px 90px -25px #000c;animation:spin2 1s cubic-bezier(.2,1.3,.4,1) both}
+.sp-c img{display:block;width:100%;height:auto}
+.sp-c:after{content:"";position:absolute;top:0;bottom:0;width:40%;left:-60%;background:linear-gradient(100deg,transparent,#fbb11755,transparent);transform:skewX(-18deg);animation:shine 1.8s .7s ease-in-out infinite}
+.sp-t{margin-top:30px;font-weight:700;letter-spacing:.04em;opacity:0;animation:fu .8s .6s forwards;font-size:.95rem;color:#ffe2a0}
+.sp-b{width:190px;height:4px;border-radius:9px;background:#ffffff22;margin:18px auto 0;overflow:hidden;opacity:0;animation:fu .6s .5s forwards}
+.sp-b i{display:block;height:100%;background:linear-gradient(90deg,#fbb117,#ffe08a);transform:translateX(-100%);animation:ldb 1.7s .5s cubic-bezier(.4,0,.2,1) forwards}
+@keyframes spin2{from{opacity:0;transform:scale(.6) rotate(-6deg)}}@keyframes ring{from{transform:scale(.95);opacity:.9}to{transform:scale(1.28);opacity:0}}
+@keyframes shine{to{left:130%}}@keyframes fu{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}@keyframes ldb{to{transform:none}}
+/* nav */
+nav{position:sticky;top:0;z-index:20;transition:background .3s,box-shadow .3s,backdrop-filter .3s}
+nav.sc{background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 1px 0 var(--bd)}
+nav .w{display:flex;align-items:center;gap:12px;height:68px}
+.br{display:flex;align-items:center;gap:11px;text-decoration:none;font-weight:800;letter-spacing:-.02em;color:#fff;transition:color .3s}
+nav.sc .br{color:var(--tx)}
+.br img{width:42px;height:42px;border-radius:12px;background:#fff;padding:2px;object-fit:contain;box-shadow:0 6px 16px -8px #0008}
+.br span{line-height:1.1;font-size:1rem}.br small{display:block;font-weight:500;font-size:.68rem;opacity:.75;letter-spacing:.02em}
+nav .sp{flex:1}
+#tg{width:42px;height:42px;border-radius:50%;border:1.5px solid #ffffff44;background:#ffffff14;color:#fff;display:grid;place-items:center;cursor:pointer;transition:transform .4s var(--ease),background .3s,color .3s}
+nav.sc #tg{border-color:var(--bd);background:var(--cd);color:var(--tx)}#tg:hover{transform:rotate(25deg) scale(1.08)}
+#tg .s{display:none}[data-t=dark] #tg .s{display:block}[data-t=dark] #tg .m{display:none}
+nav .btn{padding:10px 14px;font-size:.85rem;white-space:nowrap}@media(max-width:420px){.br span{font-size:.88rem}.br small{display:none}.br img{width:38px;height:38px}}
+/* hero */
+.hero{position:relative;margin-top:-68px;padding:112px 0 90px;color:#fff;background:linear-gradient(160deg,#0f3279 0%,#0b2860 45%,#061640 100%);overflow:hidden;border-radius:0 0 44px 44px}
+.hero:before,.hero:after{content:"";position:absolute;border-radius:50%;filter:blur(60px);opacity:.5;animation:flt 12s ease-in-out infinite alternate}
+.hero:before{width:380px;height:380px;background:#fbb117;top:-120px;right:-80px;opacity:.28}
+.hero:after{width:420px;height:420px;background:#3a5fd8;bottom:-200px;left:-120px;animation-delay:-5s}
+@keyframes flt{to{transform:translate(40px,30px) scale(1.15)}}
+.stars i{position:absolute;width:var(--z);height:var(--z);background:#ffd36a;clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);opacity:0;animation:tw 3.5s ease-in-out infinite;animation-delay:var(--d)}
+@keyframes tw{50%{opacity:.9;transform:scale(1.3) rotate(20deg)}}
+.hg{position:relative;display:grid;gap:36px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:8px;background:#ffffff1a;border:1px solid #ffffff30;padding:7px 14px;border-radius:99px;font-size:.82rem;font-weight:600;backdrop-filter:blur(8px)}
+.dot{width:9px;height:9px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 0 #4ade80aa;animation:pl 1.8s infinite}
+@keyframes pl{to{box-shadow:0 0 0 12px #4ade8000}}
+.hero h1{font-size:clamp(2.1rem,7.4vw,3.7rem);font-weight:800;margin:18px 0 14px}
+.hero h1 em{font-style:normal;background:linear-gradient(90deg,#ffd36a,#fbb117);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p.lead{font-size:1.05rem;color:#cfd9f5;max-width:520px}
+.ctas{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}
+.hero .btn.g{color:#fff;border-color:#ffffff4d}.hero .btn.g:hover{background:#ffffff14;color:#fff;border-color:#fff}
+.hc{position:relative;background:linear-gradient(160deg,#ffffff24,#ffffff0a);border:1px solid #ffffff2e;border-radius:30px;padding:26px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);animation:bob 6s ease-in-out infinite;box-shadow:0 40px 80px -40px #000b}
+@keyframes bob{50%{transform:translateY(-10px)}}
+.hc .mk{width:min(60%,210px);margin:0 auto 10px;display:block;background:#fff;border-radius:26px;padding:10px;box-shadow:0 20px 40px -18px #0009}
+.hc .big{display:flex;align-items:baseline;justify-content:center;gap:8px;margin-top:14px}.hc .big b{font-size:3.6rem;line-height:1;font-weight:800;color:#ffd36a;font-variant-numeric:tabular-nums}
+.hc .lb{text-align:center;color:#cfd9f5;font-size:.9rem}
+@media(min-width:860px){.hg{grid-template-columns:1.2fr .8fr}.hero{padding:130px 0 110px}}
+/* stats */
+.st{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:-46px;position:relative;z-index:2}
+.st div{background:var(--cd);border:1px solid var(--bd);border-radius:20px;padding:16px 8px;text-align:center;box-shadow:var(--sh)}
+.st b{display:block;font-size:clamp(1.3rem,5vw,1.9rem);font-weight:800;color:var(--ac);font-variant-numeric:tabular-nums}.st span{font-size:.78rem;color:var(--mu);font-weight:600}
+/* sections */
+section{padding:56px 0 0}
+.ey{display:inline-block;font-size:.76rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin-bottom:8px}
+[data-t=light] .ey,:root:not([data-t=dark]) .ey{color:#c98400}
+.sh2{font-size:clamp(1.6rem,5vw,2.3rem);font-weight:800;margin-bottom:8px}.sd{color:var(--mu);max-width:560px}
+.sg{display:grid;gap:22px;margin-top:26px}
+@media(min-width:860px){.sg{grid-template-columns:340px 1fr;align-items:start}}
+/* segmented */
+.seg{position:relative;display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg);border:1.5px solid var(--bd);border-radius:16px;padding:4px;margin-top:12px}
+.seg i{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);border-radius:12px;background:var(--ac);transition:transform .45s var(--ease);box-shadow:0 8px 18px -8px var(--ac)}
+.seg button{position:relative;z-index:1;background:none;border:0;padding:10px 4px;cursor:pointer;font-weight:700;font-size:.9rem;line-height:1.2;border-radius:12px;color:var(--mu);transition:color .3s}
+.seg button small{display:block;font-weight:500;font-size:.68rem;opacity:.85}.seg button.on{color:var(--ac2)}
+.fc{display:flex;align-items:baseline;gap:8px;margin-top:20px}.fc b{font-size:3.4rem;line-height:1;font-weight:800;color:var(--ac);font-variant-numeric:tabular-nums}
+.lg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px;font-size:.84rem;color:var(--mu);font-weight:600}
+.lg span{display:flex;align-items:center;gap:8px}.lg s{width:12px;height:12px;border-radius:4px;flex:none}.lg b{margin-left:auto;color:var(--tx)}
+.hall{background:linear-gradient(180deg,color-mix(in srgb,var(--ac) 5%,transparent),transparent);border:1.5px dashed var(--bd);border-radius:26px;padding:18px 12px 14px}
+.hall .tp{text-align:center;font-size:.72rem;font-weight:800;letter-spacing:.14em;color:var(--mu);margin-bottom:6px}
+.row{display:flex;gap:clamp(6px,2vw,12px);justify-content:center;margin:clamp(7px,2vw,12px) 0}.ai{flex:0 0 clamp(8px,4vw,30px)}
+.seat{position:relative;flex:1;max-width:58px;aspect-ratio:1/1.08;border:0;border-radius:15px 15px 9px 9px;font-weight:800;font-size:.95rem;color:#fff;cursor:pointer;transition:transform .25s var(--ease),filter .3s,box-shadow .3s;box-shadow:0 8px 14px -8px var(--c),inset 0 -6px 0 #00000030}
+.seat:after{content:"";position:absolute;left:18%;right:18%;top:7px;height:4px;border-radius:9px;background:#fff5}
+.seat span{position:relative;top:3px}
+.seat:hover{transform:translateY(-5px) scale(1.07);filter:brightness(1.1)}.seat:active{transform:scale(.92)}
+.seat.free{--c:#16a34a;background:linear-gradient(160deg,#34d57a,#16a34a)}.seat.pend{--c:#d97706;background:linear-gradient(160deg,#fcc34a,#e08a06)}
+.seat.part{--c:#6d5fe8;background:linear-gradient(160deg,#9a8ff8,#6d5fe8)}.seat.busy{--c:#be123c;background:linear-gradient(160deg,#f0577a,#be123c);opacity:.88}
+.wv .seat{animation:pop .55s cubic-bezier(.3,1.6,.5,1) both;animation-delay:var(--d)}
+@keyframes pop{from{opacity:0;transform:scale(.3) translateY(14px)}}
+.door{width:90px;margin:12px auto 0;text-align:center;font-size:.7rem;font-weight:800;letter-spacing:.12em;color:var(--mu);border-top:3px solid var(--bd);padding-top:6px}
+.sk{height:300px;border-radius:20px;background:linear-gradient(90deg,var(--bd),var(--bg),var(--bd));background-size:200% 100%;animation:sk 1.2s infinite}@keyframes sk{to{background-position:-200% 0}}
+/* pricing */
+.pg{display:grid;gap:16px;margin-top:26px}@media(min-width:700px){.pg{grid-template-columns:1fr 1fr}}
+.pc{position:relative;overflow:hidden}.pc:hover{transform:translateY(-6px)}
+.pc.hi{background:linear-gradient(160deg,#143786,#0b2860);color:#fff;border-color:#2c4fa8}
+.pc .pr{font-size:3rem;font-weight:800;line-height:1;margin:14px 0 4px;letter-spacing:-.03em}.pc .pr small{font-size:1rem;font-weight:600;opacity:.7}
+.pc ul{list-style:none;padding:0;margin-top:16px;display:grid;gap:9px;font-size:.93rem}.pc li{display:flex;gap:9px;align-items:center}.pc li:before{content:"✓";color:#16a34a;font-weight:800}.pc.hi li:before{color:#ffd36a}
+.pc .tag2{position:absolute;top:18px;right:18px;background:#fbb117;color:#0b2860;font-size:.72rem;font-weight:800;padding:4px 10px;border-radius:99px}
+.pc .mu{color:inherit;opacity:.72}
+/* steps + features */
+.stp{display:grid;gap:14px;margin-top:26px}@media(min-width:760px){.stp{grid-template-columns:repeat(3,1fr)}}
+.sp1{position:relative}.sp1 .n{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#ffc94d,#fbb117);color:#0b2860;font-weight:800;display:grid;place-items:center;font-size:1.15rem;margin-bottom:14px;box-shadow:0 10px 20px -10px #fbb117}
+.sp1 h3{font-size:1.1rem;margin-bottom:4px}.sp1:hover{transform:translateY(-5px)}
+.fg{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:26px}@media(min-width:760px){.fg{grid-template-columns:repeat(4,1fr)}}
+.ft{padding:18px 14px;text-align:center;border-radius:22px}.ft .ic{width:30px;height:30px;color:var(--ac);margin-bottom:8px}.ft b{display:block;font-size:.95rem}.ft span{font-size:.8rem;color:var(--mu)}.ft:hover{transform:translateY(-5px)}
+/* contact */
+.ct{display:grid;gap:16px;margin-top:26px}@media(min-width:760px){.ct{grid-template-columns:1.1fr .9fr}}
+.ln{display:flex;gap:12px;align-items:flex-start;margin-top:14px}.ln .ic{margin-top:4px;color:var(--ac)}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}.acts .btn{flex:1;min-width:130px}
+footer{margin-top:64px;background:#061640;color:#cfd9f5;padding:44px 0 90px;text-align:center;border-radius:36px 36px 0 0}
+footer img{width:min(260px,70%);background:#fff;border-radius:22px;padding:12px 14px 6px}
+footer p{font-size:.88rem;margin-top:10px}footer a{color:#ffd36a;text-decoration:none}
+.fw{position:fixed;right:16px;bottom:16px;z-index:15;width:56px;height:56px;border-radius:50%;background:#16a34a;color:#fff;display:grid;place-items:center;box-shadow:0 14px 30px -10px #16a34a;text-decoration:none;transition:transform .3s var(--ease);animation:fin .6s 2.4s both}
+.fw .ic{width:26px;height:26px}.fw:hover{transform:scale(1.1) rotate(-6deg)}.fw:before{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid #16a34a;animation:ring 2.2s infinite}
+@keyframes fin{from{opacity:0;transform:scale(.3)}}
+/* sheet */
+#ov{position:fixed;inset:0;background:#030a1e99;backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .35s;z-index:50}#ov.on{opacity:1;pointer-events:auto}
+#sh{position:fixed;left:0;right:0;bottom:0;max-width:520px;margin:auto;background:var(--cd);border-radius:28px 28px 0 0;padding:12px 22px 28px;transform:translateY(108%);transition:transform .5s var(--ease);z-index:60;max-height:92vh;overflow:auto;box-shadow:0 -30px 80px -30px #000a}
+#sh.on{transform:none}#sh:before{content:"";display:block;width:44px;height:5px;border-radius:9px;background:var(--bd);margin:0 auto 14px}
+@media(min-width:620px){#sh{bottom:auto;top:50%;border-radius:28px;transform:translateY(-40%) scale(.94);opacity:0;visibility:hidden;transition:transform .45s var(--ease),opacity .3s,visibility .3s}#sh.on{transform:translateY(-50%);opacity:1;visibility:visible}}
+#sh h2{font-size:1.4rem;font-weight:800}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.chips span{display:inline-flex;gap:6px;align-items:center;background:var(--bg);border:1px solid var(--bd);padding:6px 12px;border-radius:99px;font-size:.82rem;font-weight:700}
+.it2{display:flex;justify-content:space-between;padding:11px 0;border-top:1px solid var(--bd);font-size:.92rem}.freec{color:var(--ok)}.pendc{color:var(--pt)}.busyc{color:var(--no)}.partc{color:var(--pu)}
+.ok{text-align:center;padding:8px 0}.ok svg{width:86px;height:86px}
+.ok circle{stroke:#16a34a;stroke-width:4;fill:none;stroke-dasharray:176;stroke-dashoffset:176;animation:dr .7s .1s forwards}
+.ok path{stroke:#16a34a;stroke-width:5;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:50;stroke-dashoffset:50;animation:dr .45s .65s forwards}
+@keyframes dr{to{stroke-dashoffset:0}}
+.cf{position:fixed;top:-12px;width:9px;height:14px;z-index:70;opacity:.95;animation:cf 1.9s ease-in forwards;pointer-events:none}
+@keyframes cf{to{transform:translateY(105vh) rotate(720deg);opacity:.2}}
+</style></head><body>
+<div id="sp" aria-label="Loading"><div class="sp-in"><div class="sp-w"><div class="sp-c"><img src="/logo.png" alt="The Success Path Library" width="900" height="521"></div></div>
+<div class="sp-t">Success ki raah, yahin se ✦</div><div class="sp-b"><i></i></div></div></div>
+
+<nav id="nv"><div class="w"><a class="br" href="#top"><img src="/logo-mark.png" alt="" width="42" height="42"><span>Success Path Library<small>Belsand, Sitamarhi</small></span></a><div class="sp"></div>
+<button id="tg" aria-label="Theme badlein"><span class="m">${I.moon}</span><span class="s">${I.sun}</span></button><a class="btn gold" href="#seats">Seat dekhein</a></div></nav>
+
+<header class="hero" id="top"><div class="stars" id="stars"></div><div class="w hg">
+<div><span class="pill"><span class="dot"></span>Live seat availability</span>
+<h1>Padhai ka <em>shaant ghar</em>, success ka seedha raasta</h1>
+<p class="lead">Belsand ki apni self-study library. Seat dekhiye, time chuniye aur 1 minute me request bhej dijiye – bina line me lage.</p>
+<div class="ctas"><a class="btn gold" href="#seats">Seat reserve karein ${I.arrow}</a><a class="btn g" href="tel:+919031723800">${I.phone} Call karein</a></div></div>
+<div class="hc"><img class="mk" src="/logo-mark.png" alt="The Success Path Library logo" width="210" height="136"><div class="big"><b id="cnt">–</b><span style="opacity:.7">/ 30</span></div><div class="lb" id="hl">free seats abhi</div></div>
+</div></header>
+
+<main class="w" id="main">
+<div class="st rv"><div><b data-to="30">30</b><span>Seats</span></div><div><b>₹300</b><span>6 ghante se</span></div><div><b>24×7</b><span>Poora din option</span></div></div>
+
+<section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Map har 30 second me khud update hota hai.</p>
+<div class="sg"><div class="cd rv"><div class="mu" style="font-weight:600;font-size:.9rem">Time slot</div>
+<div class="seg" id="seg"><i></i><button class="on" data-i="0">Subah<small>6 AM–12 PM</small></button><button data-i="1">Dopahar<small>12 PM–6 PM</small></button><button data-i="2">Poora din<small>24 ghante</small></button></div>
+<div class="fc"><b id="cnt2">–</b><span class="mu">seats free hain</span></div>
+<div class="lg"><span><s style="background:var(--ok)"></s>Free<b id="nf">0</b></span><span><s style="background:var(--pt)"></s>Pending<b id="np">0</b></span><span><s style="background:var(--no)"></s>Occupied<b id="nb">0</b></span><span><s style="background:var(--pu)"></s>Aadha booked<b id="nh">0</b></span></div></div>
+<div class="cd hall rv" style="--rd:.1s"><div class="tp">LIBRARY HALL</div><div id="map" class="wv"><div class="sk"></div></div><div class="door">ENTRY</div></div></div></section>
+
+<section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Koi hidden charge nahi. Jitna time, utni fees.</p>
+<div class="pg"><div class="cd pc rv"><h3>Half-day slot</h3><p class="mu">Subah ya dopahar – jo aapko suit kare</p><div class="pr">₹300 <small>/ 6 ghante</small></div><ul><li>Apni fixed seat</li><li>6 AM–12 PM ya 12 PM–6 PM</li><li>Shaant padhai ka mahaul</li></ul></div>
+<div class="cd pc hi rv" style="--rd:.12s"><span class="tag2">Poora din</span><h3>Full day</h3><p class="mu">Subah se agli subah tak</p><div class="pr">₹600 <small>/ 24 ghante</small></div><ul><li>Dono slot ek saath</li><li>Seat sirf aapki</li><li>Serious aspirants ke liye</li></ul></div></div></section>
+
+<section id="how"><span class="ey rv">Kaise kaam karta hai</span><h2 class="sh2 rv">3 step me seat pakki</h2>
+<div class="stp"><div class="cd sp1 rv"><div class="n">1</div><h3>Seat chuniye</h3><p class="mu">Time slot select karke map se koi bhi hari seat dabaiye.</p></div>
+<div class="cd sp1 rv" style="--rd:.1s"><div class="n">2</div><h3>Request bhejiye</h3><p class="mu">Apna naam aur mobile number likhiye. Bas itna hi.</p></div>
+<div class="cd sp1 rv" style="--rd:.2s"><div class="n">3</div><h3>Owner confirm karenge</h3><p class="mu">Owner aapse contact karke seat confirm kar denge.</p></div></div></section>
+
+<section><span class="ey rv">Kyun Success Path</span><h2 class="sh2 rv">Padhai par poora dhyan</h2>
+<div class="fg"><div class="cd ft rv">${I.mute}<b>Shaant mahaul</b><span>Bina disturbance padhai</span></div><div class="cd ft rv" style="--rd:.08s">${I.wind}<b>AC / Pankha</b><span>Aaramdayak seating</span></div><div class="cd ft rv" style="--rd:.16s">${I.zap}<b>Light</b><span>Achhi roshni</span></div><div class="cd ft rv" style="--rd:.24s">${I.sparkle}<b>Saaf-safai</b><span>Saaf suthra hall</span></div></div></section>
+
+<section id="contact"><span class="ey rv">Sampark</span><h2 class="sh2 rv">Library se baat kijiye</h2>
+<div class="ct"><div class="cd rv"><div class="ln">${I.pin}<div><b>The Success Path Library</b><div class="mu">Kothi Chowk, Belsand, Sitamarhi</div></div></div>
+<div class="ln">${I.phone}<div><b>+91 90317 23800</b><div class="mu">Call ya WhatsApp kijiye</div></div></div>
+<div class="acts"><a class="btn" href="tel:+919031723800">${I.phone} Call karein</a><a class="btn wa" href="https://wa.me/${PHONE}" target="_blank" rel="noopener">${I.chat} WhatsApp</a></div></div>
+<div class="cd rv" style="--rd:.1s"><h3>Koi problem hai?</h3><p class="mu" style="margin-top:6px">AC, light, shor ya safai – batayiye, hum jaldi dekhenge.</p><div class="acts"><button class="btn g" id="cbtn">${I.alert} Complaint likhein</button><a class="btn g" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=The+Success+Path+Library+Kothi+Chowk+Belsand+Sitamarhi">${I.pin} Map kholein</a></div></div></div></section>
+</main>
+
+<footer><div class="w"><img src="/logo.png" alt="The Success Path Library" width="260" height="150" loading="lazy"><p>Kothi Chowk, Belsand, Sitamarhi<br><a href="tel:+919031723800">+91 90317 23800</a></p><p style="opacity:.6">© 2026 The Success Path Library. All rights reserved.</p></div></footer>
+
+<a class="fw" href="https://wa.me/${PHONE}" target="_blank" rel="noopener" aria-label="WhatsApp">${I.chat}</a>
+<div id="ov"></div><div id="sh" role="dialog" aria-modal="true"></div><div id="toasts"></div>
 <script>
-const LOGO='data:image/webp;base64,UklGRpwQAABXRUJQVlA4IJAQAACQRQCdASrIAMgAPj0ejESiIaESCSUwIAPEpu4WxOKxmt0D/meympt1f+t/sz+VXzSV1+j/gb8qudjoXypPJf1b/F/l3/gP/////nh/svYN+dP9d7gH6gf63+4fkB8Jv9u9g37ZeoD9cv+p/jvet/uP7R+5D/Ef2P/oe4H/WP7l6UfsLfsd7AH8m/tnpf/tJ8HX9e/137R+z9/wvz22V7zF/lO0r+4f039qew281KFPxb7H/oP7v+4Xsn3j/FvUC/Df47/hfzD4JkAH1R/1HGf9fvYA/Kr8xuZv8+9gD+bf2D/meoT/tfed7ofz7/O/9r3F/5d/W/91/duqx9kz9uyROMn2V4ZO5d7cuUhmcc0cgL2fMh6wIfVfKAymP4xwS+wlbrL4y+lPGT7DPMMwRBX+09orAMNZinWZrJ1mCX1AO+R/uFxMjC5kwS/RZvBwD/DSMVp1mAABQ9giTydxEe+W3iC4OYXrQd7QrRmD7adnVgL2qLZ270q+lQVzS7b93qbjLX/zBmq/rP6KhgICTIPC1/lSeIWCJUHKxx0mKoFn0FLrzRP9IBdSzjni56ZfqnTfXjmiStzIAMz7qoXLIv9US0k7HFcP0ZJqOp89tEH9ThLYKVavv/HYKpNPcuWGCIP++ouUOAyTGHCzvmYg9YmhCJ8Qqm9WOdUPiy67chF2Af+YbJ+AtNRKVi56f6pQLRbUTN3oHcvUM4m7JT7b/thLN8y0F9wYAncu9uXKQzOMn2V4ZOuAAP758SAAbiq2VvY7TobW8y/ig/CyeywngwGj8gXlqMPEP9ejvxvnQR14H8QQW/plkBZGBI7YfSYmcpO68uIThh5jFJ8BE8Hox79aOWj9FlvaKNbcfjbumVLfI0Tg/yqlPrXiuGWm6ym1s8FdLXiRNsWB/7XzkkLTdvcrilJdkPaa4LJwXrEVaqSi6G+nwikgyTz8J5W8m2K0ePJnfttvDR7sRXW5jEDmrapHD07TBbUMASn13Hw+VfFrDKMu/WO7xuP/XyfUigcvKee/nXwuYg91p+bgj1p8lh5+wbX96W/jE9i/eLlozGIDOUXpl3YshAu1KJwRRaaVKbN07uCWr0d/9fw+3b4zlevgNpwO+HcqCOAkcnK88hHU1qgyt6uBt68YOAaBUw5rqNUhKjpzXsG9LwDJj9Mmavmr9urfVC3JvODidW2YzvGHuLLjd37G/NaFbW/zytsSM36aqsW+6QimHEHHhhbEgvZW/jBafmvBSurYsJBCuvg8Ayt73elksuNO/47A1Z40d2KCjdaPRPUIvQmctYlYDD3keyHGKPrfFgGCXciBacP5tV0B7UldxUCmBa4mtpPRRM+NoGjwhLIxecKh/kEkcEkAVvsZsTBuHd1oa04gMH2kWt30wehdUN/nk0mnLRz9sbS+AuN7oSQYK7GG4ZeftIgREOSaIMnVvFYZcbAC+PY8LBMMdF5yqSEl5+kXUUsudM+BG7jc+beHzeh71QE9o5qpceEeTCID/ghNFCYz0RD6ncDH3GDRmYllcrz1Rkbumy3AMc2gHfLXfxqcdoaLPzi+fLBtM4aCM4LILIbm1cfu7AWO1R4r1PxB/b96qyXZLJWxVKevjwo76zd3J24rFq1XriBYA3y7tuJ3q/ejtmiR+d5owF8C5JJUlpgccdXAY82eLmtUDnZpm0Sb0kzaefnAIL64cNwgjsnYBY9saFWYf/WhEqlpA3D2lxCO2oycsZD1OnJ5XN1hAnUIoZfOQCLW0sJu+zJftRYB0YWxa8dVq+FE8aYOJhSxt53yeqtFEIufnccW4CxJ5y7G2WNP1n+iFaAil9nBxAHxBtT160leax5CJtPVhJ53M7HuMnJB9tngZOgLfU+uWPm7Jq5kPvehQgHJNM+zLOWcLVNJriJ2P0bv6cavWJPTMYd3ix1Lcn8cdT/m3csJoDYmDZqyD8/a+ietI6pUcIBhijpkkDOtRFf6/oIdlh76bUe20H/w/uVfnYgaCp+1djbFqszWweLJPCdsT+UwBxWREBHbKMI2DDeb3ATirEeWD0S4RGsPc3gxfqX73DShvx6koUmlXqVdAlFeU+ObzYrFskXckId9AzCzTXbBeXMV4DI+40tZzKJb2QwISoOM+OjRBTphpurU0JELUyJKAOcqvn8I1tej0dFlIunOP5TCDdPRr5fRfToj72OLadh9AwC4KqFitSqxAwv8ZheTc+dCCO/eDT750ZPX6OFzLfs7QKKV5r7o9zxjqIkEY5+L4zGpcORgDoA0xnTh5e5acjqeft7/Tm1Z7d20lcQ3B9bbo0KLrLlu66TCjlaSgl7jvP1JrSerhVHGlmg69EotiKCLLdjB2aj4yCD/E/BrCif/ls3x32w5ZLsKEcTTApBRDpPzBUm/ZUXXzLeZiHker8VLvFkehiWyJCD6f7UVrHB71bkZcHvG/uSDIlkPpC0vm+aXB7dg6D+d8unwPHZ0FKWP1TpADQ0d+UyAeWTsG75COm/Fxumgo7NiStiD26ktg0VqpJqRAfqzf4WMMmv4w2t71TSTk57WKc5mYiDu6ERKWgV+lPOHBleljfYSIteYMi+1hERMx5rPcAXQ3uLwl8uOUAS69IcxhNn2ezzYrH5sF4wBQxwGLA6Lk2tkax3HrMhxhK0AuCOXAL0uGGOD0EyrDT+sKm19atU9k3i5HAbYNpqeU/1UReGzbOHpA8uXl5PrzBb5PcUXBU5G0vCTE6cltO7J29YXPjFlgnJiCJO+VWoQCC83Cv6mqUYCEUm6kSeT1LbzCFJuokNBJX+9GgZmt8/5OF5wDzzJlA0Cj7HjPN/p8NmAK0uwywXlDdaEeEFzpIQizdP8qznkWtGCWMAVIiGMWUZW5LFLa38XEcBfh0N8kiUF4bIBqvkCXqbLL2qiIsaO2QNnveaFPj0IiM8opcQoDJ4R4nL19vNxsRz7h90UCUHudzwHHFwIfKJoa8JEncBicSbqwbGyifFWE/hLGa/a/QB4cW5QfiIck9bx0vaWSb8vGf+EbSYmzvQt7xKMQ9uqb2FciSu0az2WOzwiNZxClUYN2d//3jJ+Hw9+g14ObKvLqLKBSsUP+9PAqgLcCvPjE7EmDegD/Saxkcvcyt86p3DCBqnn6Kh60YlvbRtdU2lX92jg+rrXzAcls5nsP199h+VRHfFLrrf7O+5+JxDrQ9t+di38Tg4wZu9bHCFGGh9u4ZX1lIn965vUD/9cNg31UIrWBEvC9VHdsDpAU/qYmmR+6eyjfZMFdTz0b2JOlZWk1MecMu94Bx9jMCpquOUFCBopyz9Tr57J8LmKHAOM4TeoUV3nYdwX3tyUlDvaZbHkzdKeGPQ0CCVQnrKi9V+g6eCzggmnyfbVHy9a9OgplyAdf2AAADSL1SHoAw3m3t3c9QZORFb1F7kFxsZhjcjourn8N0JY1j6a/SnAzgGFO+rIHxlYU0x/RlTswh2t66cAcR18sXPVOSD0/QAoSqEPjQE5Ni3ZEjN1aUe5V7qETZHTpSSsw3tCNBN1kek06acIb088xkvHhDKKWQPNbMqJBnXQS+Y+5BlubVY0xAbcXICSZYRKtgwzgAQobEI70Sr1orjZQeJGBHFoD7hoQDjpwIF40V0IbOPc2b8YqSqG3GOTsYQRRtUn/0lqRYoGpO68H/SKQYMrBIIvRA6NAKW4HK+d8JgrXDioynP6X7AssnJqo4hwyrT6qcpI3tIBmIowWR7vp3ivKPWHB6MbuUF1grBhNHobHrV9gyV0MEkuKYNkSc3viP3UbmEKi0Ctq2aXuz84afGeAg5Mffqhmh4ZI4syx96GzZEtVdcCkMFVIpAwmmrb4k4WkiT41LE1I7nSZEdT9pNALm33R8kGcmiNZogm54JmegfUUzf7uFc8IPaPr+Fc1mQzWx43iXPC8KPvMbfy2DM6nxT2e2l2WF2USZCZzULqgRmAfK4jj2vbhRfZk6kxV4V7/e9JpaaAXOs5OFMkGi0jMH1MCDJcLX/SYhAT5xsRaLaKNbm9f1o3qkYJ6o/TSrGuzdYfXdYREF8SXluy6a+W0vAQwIu3PNxLI00G5BdefwKhtfZfGX/WE/YAeyv5JL46uT0g9mjSEmMY8GJqcnxHpGDPgJKzEHVAYp96tIdmaYgFh8L+7g4/ZBRkX30Qdvt08J6S6dEKYMaQ03twJWTJ7xvEXEc9j7V3FK7x2QHjk+GkcoqElgHV/u4qFxjg26fCScQ46NBHCkCIGXUd8V+pgT8lykhYkNfRZmuhe5ZEDhkJMIxebxOa1UorP6XvX9ntECSR4n3sTOuCOpmYVAOscXR1UQQfut7DHWHyAo0rzHewU2tjJOaPez7byS0mRZq8fThReC3usnpvtwVyW+6ltcN5jFkpri2tVjpWqyp/yWuLDvUCEI1krBZu1YupqeXdG5g1gkpQ+AMUQgwZD/Uansh7q8+vk+S5hQJSB7RBmH8qKiZLc1xcBxQ5wciQGWh+fSzYnlUvEMilZLKNI6PjZ7vD//SHR87x5IVov92z4Moo12SX6XW06asrc+weC8efQ78LQRHh+VZrn4COBuU0mpl+6KliU2Xb59GSMYyW+40pPXWSBNIvvjlhPmxjr9cq2XbXRFT8LhJy01j+Bf9OdtiQmtsWx4Xqs0xKGSxD8bJclXMgyepBcIxE5bdTaLjAmckvgQ6kvA/ZPFoZg9QGU0SYp1UrGh22pE0nl4onkdcxBBiI4CWE9p2nypC55yb1YP49vG6for+dzgZcu8634lODFSLxLbpr1tVPrWLD0145ZI7LjM/JAf7d3eAnEl05OfWxrJMjBjVL5K6leZctHNCicvpU2sCBWfjcb506Xwrl63zE+xMZJ3lTvWvWqXXZcAmK7IQI0LBDY1QLS0MhZ58KSMYs8bbM6ElJSqV9dxBKlup3FGCPg94E3kjwTKAC+hvJYwd6UNzPOy76zSl6Xk+9S6yXlfQE1HvSDkwLTzP4Rb/8EGpkjyJgWmva+v0uph4nFHd9HfbZNBhW6iZA6JFsNnLIFGC9eEiQPzQfIE7v9+xAPrOgmI1segW2LB0/e+tT5ahpRkfN83qOvrXvOKeS0eD1VmXijLZSrnpDiPe97mHR88E3A5a/+9jnn1VQYpxFpfmWoiX16A6ctimaahVhEP9pmlc5uJ7xkXlVYcfZjH2BrAPOKPeXpCphwXrw9+AnTL4R3YU0tuBCVft/sQh40axaSwg8SR9pvPEPOjny2GjokK+bYluN3YS7sVwlAqfKgUX87qeRFxxVGwYLTpEsg7BjBSGgGVW3yVrPN/32x7o6HqOZxwd+aIiG8G2evl0L+46DaAccJuVlV8TROHFNBGo6veCZ/7/KiJbEShjkbcWHpziI3VSZL35OxMUYmokj/mlhGb9GLDLul0o4S/MCmfA5o9XC3BzVPPZ0LQLddpC99FFiihGsQoBQhMR4JVX//u2Q7gg8uZsE3iXQEaJmrx3pRPAhd+c8Ej0MV+eVcq+3NDMy9PJEc2ulXlW1z15zfcqltGyCllYVEL5M0ov3QT5j7C6KuzZXuD8nchKX7llg8gzUEsuFQjDBMKKGzE9/kcxGHJzLMoTJE8xv3SGNDr8Aq88j3hii2Pg6URIlLfoWAUgAJOv9Y+n+h0QLfDOUtKuD0C6cAYhFiPovKIzLQAAAAAAAAAAA';/* logo ka image URL yahan daaliye, jaise 'https://.../logo.png' */
-const SL=${JSON.stringify(SL)},ROWS=5,COLS=6,AISLE=3,$=s=>document.querySelector(s);
+const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','Poora din'],PR=[300,300,600],ROWS=5,COLS=6,AISLE=3,PHONE='${PHONE}';
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let sel=0,bk=[];
-if(LOGO)$('#logo').innerHTML='<img src="'+LOGO+'" alt="Logo">';if(LOGO){const l=document.createElement('link');l.rel='icon';l.href=LOGO;document.head.append(l)}
-function th(){const d=document.documentElement,n=d.dataset.t=='dark'?'light':'dark';d.dataset.t=n;try{localStorage.t=n}catch(e){}}
-try{document.documentElement.dataset.t=localStorage.t||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}
-$('#ch').innerHTML=SL.concat(['Poora din']).map((s,i)=>'<button onclick="ps('+i+')">'+s+'</button>').join('');
-function ps(i){sel=i;[...$('#ch').children].forEach((b,j)=>b.classList.toggle('on',j==i));draw()}
+const tlabel=()=>sel==2?'Poora din (24 ghante)':SL[sel];
+/* theme */
+$('#tg').onclick=()=>{const d=document.documentElement,n=d.dataset.t=='dark'?'light':'dark';d.dataset.t=n;try{localStorage.t=n}catch(e){}};
+/* nav scroll */
+const nv=$('#nv');const onS=()=>nv.classList.toggle('sc',scrollY>40);addEventListener('scroll',onS,{passive:true});onS();
+/* stars */
+$('#stars').innerHTML=Array.from({length:16},(_,i)=>'<i style="left:'+(Math.random()*96)+'%;top:'+(Math.random()*92)+'%;--z:'+(8+Math.random()*12)+'px;--d:'+(Math.random()*3.5)+'s"></i>').join('');
+/* reveal */
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
+$$('.rv').forEach(e=>io.observe(e));
+/* ripple */
+document.addEventListener('pointerdown',e=>{const b=e.target.closest('.btn');if(!b)return;const r=b.getBoundingClientRect(),s=Math.max(r.width,r.height)*2,x=document.createElement('span');x.className='rp';x.style.cssText='width:'+s+'px;height:'+s+'px;left:'+(e.clientX-r.left-s/2)+'px;top:'+(e.clientY-r.top-s/2)+'px';b.append(x);setTimeout(()=>x.remove(),600)});
+/* toast */
+function toast(m,bad){const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.textContent=m;$('#toasts').append(t);setTimeout(()=>{t.classList.add('out');setTimeout(()=>t.remove(),400)},3200)}
+/* count up */
+function cu(el,to){const from=+el.dataset.v||0;el.dataset.v=to;if(RM||from==to){el.textContent=to;return}const t0=performance.now(),d=700;(function f(t){const k=Math.min(1,(t-t0)/d),e=1-Math.pow(1-k,3);el.textContent=Math.round(from+(to-from)*e);if(k<1)requestAnimationFrame(f)})(t0)}
+/* seats */
 function ss(n,i){let r='free';bk.forEach(b=>{if(b.seat==n&&(b.slots>>i&1)){if(b.status=='confirmed')r='busy';else if(r=='free')r='pend'}});return r}
 function st(n){if(sel<2)return ss(n,sel);const a=ss(n,0),b=ss(n,1);if(a=='free'&&b=='free')return'free';if(a==b)return a;return'part'}
-function draw(){let h='',n=0,f=0;for(let r=0;r<ROWS;r++){h+='<div class=row>';for(let c=0;c<COLS;c++){n++;if(c==AISLE)h+='<i></i>';const s=st(n);if(s=='free')f++;h+='<button class="seat '+s+'" style="animation-delay:'+n*22+'ms" onclick="pk('+n+')">'+n+'</button>'}h+='</div>'}$('#map').innerHTML=h;$('#cnt').textContent=f}
-async function load(){try{bk=await(await fetch('/api/seats')).json()}catch(e){}draw()}
-function op(h){$('#sh').innerHTML=h;$('#ov').classList.add('on');$('#sh').classList.add('on')}
-function cl(){$('#ov').classList.remove('on');$('#sh').classList.remove('on')}
-function pk(n){const s=st(n),t=sel==2?'Poora din (24 ghante) · ₹600':SL[sel]+' · ₹300';
-if(s!='free'){const nm={free:'Free',pend:'Pending – owner approval baaki',busy:'Occupied'};const ls=SL.map((x,i)=>'<div class=it2><span>'+x+'</span><b class="'+ss(n,i)+'c">'+nm[ss(n,i)]+'</b></div>').join('');return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 10px">'+(s=='pend'?'Is time ke liye request pending hai. Owner approve karenge tab hi ye occupied hogi.':s=='busy'?'Ye seat is time ke liye occupied hai.':'Is seat ke kuch time booked ya pending hain. Ek time chuniye ya koi aur seat dekhiye.')+'</p>'+ls+'<button class=btn style="width:100%;margin-top:12px" onclick=cl()>Theek hai</button>')}
-op('<h2>Seat '+n+' reserve karein</h2><p class=mu>'+t+'</p><input id=nm placeholder="Aapka naam" autocomplete=name><input id=pn placeholder="Mobile number" inputmode=tel autocomplete=tel><div id=er></div><button class=btn style="width:100%;margin-top:6px" id=sb onclick="bs('+n+')">Request bhejein</button>')}
-async function post(u,d){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(d)});return[r.ok,await r.json()]}
-async function bs(n){$('#sb').disabled=1;const[ok,j]=await post('/api/book',{seat:n,plan:sel==2?'24h':'6h',slot:sel,name:$('#nm').value,phone:$('#pn').value});
-if(!ok){$('#er').textContent=j.error;$('#sb').disabled=0;return}
-op('<h2>Request mil gayi ✓</h2><p class=mu style="margin:8px 0 14px">Seat '+n+' ab Pending hai. Owner confirm karenge tab ye booked hogi, aur wo aapse contact karenge.</p><button class=btn style="width:100%" onclick=cl()>Theek hai</button>');load()}
-function cm(){op('<h2>Complaint</h2><input id=nm placeholder="Aapka naam"><input id=pn placeholder="Mobile number" inputmode=tel><input id=sn placeholder="Seat number (optional)" inputmode=numeric><select id=ct><option>AC / Pankha</option><option>Light</option><option>Shor</option><option>Safai</option><option>Other</option></select><textarea id=ms rows=3 placeholder="Kya problem hai?"></textarea><div id=er></div><button class=btn style="width:100%;margin-top:6px" id=sb onclick=cs()>Complaint bhejein</button>')}
-async function cs(){$('#sb').disabled=1;const[ok,j]=await post('/api/complaint',{name:$('#nm').value,phone:$('#pn').value,seat:$('#sn').value,category:$('#ct').value,message:$('#ms').value});
-if(!ok){$('#er').textContent=j.error;$('#sb').disabled=0;return}
-op('<h2>Complaint bhej di gayi ✓</h2><p class=mu style="margin:8px 0 14px">Owner jald dekhenge.</p><button class=btn style="width:100%" onclick=cl()>Theek hai</button>')}
-ps(0);load();setInterval(load,30000);
+function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for(let c=0;c<COLS;c++){n++;if(c==AISLE)h+='<i class="ai"></i>';h+='<button class="seat free" style="--d:'+((r+c)*55)+'ms" data-n="'+n+'" aria-label="Seat '+n+'"><span>'+n+'</span></button>'}h+='</div>'}$('#map').innerHTML=h}
+function draw(){const c={free:0,pend:0,busy:0,part:0};$$('.seat').forEach(el=>{const s=st(+el.dataset.n);el.className='seat '+s;c[s]++});
+cu($('#cnt'),c.free);cu($('#cnt2'),c.free);$('#nf').textContent=c.free;$('#np').textContent=c.pend;$('#nb').textContent=c.busy;$('#nh').textContent=c.part;$('#hl').textContent='free seats · '+TN[sel]+' slot'}
+function wave(){const m=$('#map');m.classList.remove('wv');void m.offsetWidth;m.classList.add('wv')}
+function ps(i){sel=i;$$('#seg button').forEach((b,j)=>b.classList.toggle('on',j==i));$('#seg i').style.transform='translateX('+(i*100)+'%)';draw();wave()}
+$('#seg').onclick=e=>{const b=e.target.closest('button');if(b)ps(+b.dataset.i)};
+async function load(){try{const r=await fetch('/api/seats');if(r.ok)bk=await r.json()}catch(e){}draw()}
+/* sheet */
+let lastF=null;
+function op(h){lastF=document.activeElement;$('#sh').innerHTML=h;$('#ov').classList.add('on');$('#sh').classList.add('on');document.body.classList.add('lock');setTimeout(()=>{const i=$('#sh input');if(i&&innerWidth>620)i.focus()},350)}
+function cl(){$('#ov').classList.remove('on');$('#sh').classList.remove('on');document.body.classList.remove('lock');if(lastF&&lastF.focus)lastF.focus()}
+$('#ov').onclick=cl;addEventListener('keydown',e=>{if(e.key=='Escape')cl()});
+document.addEventListener('click',e=>{if(e.target.closest('[data-cl]'))cl();if(e.target.closest('#cbtn'))cm();const s=e.target.closest('.seat');if(s)pk(+s.dataset.n)});
+function bad(id){const el=$(id);el.classList.add('bad');el.focus();setTimeout(()=>el.classList.remove('bad'),500)}
+function conf(){if(RM)return;const c=['#fbb117','#0b2860','#16a34a','#7c6ff0','#fff'];for(let i=0;i<46;i++){const e=document.createElement('i');e.className='cf';e.style.cssText='left:'+(Math.random()*100)+'vw;background:'+c[i%5]+';animation-delay:'+(Math.random()*.5)+'s;animation-duration:'+(1.5+Math.random()*1.4)+'s;border-radius:'+(i%3?'2px':'50%');document.body.append(e);setTimeout(()=>e.remove(),3600)}}
+const OKSVG='<div class="ok"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/><path d="M19 33l9 9 17-19"/></svg></div>';
+function pk(n){const s=st(n);
+if(s!='free'){const nm={free:'Free',pend:'Pending – owner approval baaki',busy:'Occupied',part:'Aadha booked'};const ls=SL.map((x,i)=>'<div class=it2><span>'+x+'</span><b class="'+ss(n,i)+'c">'+nm[ss(n,i)]+'</b></div>').join('');
+return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 12px">'+(s=='pend'?'Is time ke liye request pending hai. Owner approve karenge tab hi ye occupied hogi.':s=='busy'?'Ye seat is time ke liye occupied hai. Koi aur seat dekhiye.':'Is seat ke kuch time booked ya pending hain. Ek time chuniye ya koi aur seat dekhiye.')+'</p>'+ls+'<button class="btn blk" style="margin-top:16px" data-cl>Theek hai</button>')}
+op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span>🕒 '+tlabel()+'</span><span>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
+async function post(u,d){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(d)});let j={};try{j=await r.json()}catch(e){}return[r.ok,j]}
+function busy(b,on){b.disabled=on;b.classList.toggle('ld',on)}
+document.addEventListener('click',async e=>{const b=e.target.closest('#sb');if(!b)return;const f=b.dataset.f;f=='c'?await cs(b):await bs(b)});
+async function bs(b){const n=+b.dataset.n,nm=$('#nm').value.trim(),p=$('#pn').value.replace(/\\D/g,'').slice(-10);
+if(nm.length<2){$('#er').textContent='Apna naam likhiye';return bad('#nm')}
+if(!/^[6-9]\\d{9}$/.test(p)){$('#er').textContent='Sahi 10 digit mobile number likhiye';return bad('#pn')}
+$('#er').textContent='';busy(b,1);
+try{const[ok,j]=await post('/api/book',{seat:n,plan:sel==2?'24h':'6h',slot:sel,name:nm,phone:p});
+if(!ok){$('#er').textContent=j.error||'Kuch gadbad hui, dobara koshish kijiye';busy(b,0);if(/booked/.test(j.error||''))load();return}
+const msg=encodeURIComponent('Namaste, maine Seat '+n+' ('+tlabel()+') ke liye request bheji hai. Naam: '+nm);
+op(OKSVG+'<h2 style="text-align:center">Request mil gayi!</h2><p class=mu style="margin:8px 0 18px;text-align:center">Seat '+n+' ab <b>Pending</b> hai. Owner confirm karenge tab ye booked hogi, aur wo aapse contact karenge.</p><a class="btn wa blk" target=_blank rel=noopener href="https://wa.me/'+PHONE+'?text='+msg+'">WhatsApp par bataiye</a><button class="btn g blk" style="margin-top:10px" data-cl>Theek hai</button>');
+conf();load()}catch(x){$('#er').textContent='Internet check kijiye aur dobara koshish kijiye';busy(b,0)}}
+function cm(){op('<h2>Complaint likhein</h2><label for=nm>Aapka naam</label><input id=nm placeholder="Naam" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel><label for=sn>Seat number (optional)</label><input id=sn placeholder="Jaise: 12" inputmode=numeric maxlength=2><label for=ct>Kis baare me</label><select id=ct><option>AC / Pankha</option><option>Light</option><option>Shor</option><option>Safai</option><option>Other</option></select><label for=ms>Kya problem hai?</label><textarea id=ms rows=3 placeholder="Thoda detail me bataiye" maxlength=500></textarea><div class=err id=er></div><button class="btn blk" id=sb data-f=c style="margin-top:6px">Complaint bhejein</button>')}
+async function cs(b){const nm=$('#nm').value.trim();if(nm.length<2){$('#er').textContent='Apna naam likhiye';return bad('#nm')}
+if($('#ms').value.trim().length<5){$('#er').textContent='Problem thodi detail me likhiye';return bad('#ms')}
+$('#er').textContent='';busy(b,1);
+try{const[ok,j]=await post('/api/complaint',{name:nm,phone:$('#pn').value,seat:$('#sn').value,category:$('#ct').value,message:$('#ms').value});
+if(!ok){$('#er').textContent=j.error||'Kuch gadbad hui';busy(b,0);return}
+op(OKSVG+'<h2 style="text-align:center">Complaint bhej di gayi</h2><p class=mu style="margin:8px 0 18px;text-align:center">Owner jald dekhenge. Shukriya!</p><button class="btn blk" data-cl>Theek hai</button>')}catch(x){$('#er').textContent='Internet check kijiye aur dobara koshish kijiye';busy(b,0)}}
+/* splash + init */
+const t0=Date.now();let gone=0;
+function hideSp(){if(gone)return;gone=1;const s=$('#sp');s.classList.add('out');setTimeout(()=>s.remove(),1000)}
+build();ps(0);
+load().then(()=>setTimeout(hideSp,Math.max(0,1700-(Date.now()-t0))));setTimeout(hideSp,4500);
+setInterval(()=>{if(!document.hidden)load()},30000);
 </script></body></html>`;
 
-const ADMIN = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>Admin – The Success Path Library</title><style>${CSS}
-.it{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--bd)}.it:first-of-type{border:0}.it>div{flex:1;min-width:0}
-.sm{padding:8px 12px;font-size:.85rem}.tag{font-size:.75rem;padding:2px 8px;border-radius:99px;background:var(--pt);color:#000}</style></head><body><div class="w">
-<h1 style="font-size:1.3rem;padding:8px 0">Admin · The Success Path Library</h1>
-<div class="cd" id="lg"><h2>Login</h2><input id="tk" type="password" placeholder="Admin token"><div id="er" style="color:var(--no);margin-top:6px"></div><button class="btn" style="width:100%;margin-top:8px" onclick="go()">Login</button></div>
+const ADMIN = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow">
+<title>Admin – The Success Path Library</title>${HEAD}
+<script>try{document.documentElement.dataset.t=localStorage.t||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
+<style>${CSS}
+body{background:var(--bg)}.w{max-width:760px}
+.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--bd)}
+.top .w{display:flex;align-items:center;gap:12px;height:66px}.top img{width:40px;height:40px;border-radius:11px;background:#fff;padding:2px;object-fit:contain;box-shadow:0 6px 14px -8px #0006}
+.top b{display:block;line-height:1.1;font-weight:800}.top small{color:var(--mu);font-weight:600;font-size:.7rem;letter-spacing:.08em;text-transform:uppercase}.top .sp{flex:1}
+.ib{width:40px;height:40px;border-radius:50%;border:1.5px solid var(--bd);background:var(--cd);display:grid;place-items:center;cursor:pointer;transition:transform .3s var(--ease)}.ib:hover{transform:scale(1.08)}
+.lgc{max-width:420px;margin:9vh auto 0;text-align:center;animation:up .8s var(--ease) both}.lgc img{width:min(260px,80%);margin-bottom:14px}
+@keyframes up{from{opacity:0;transform:translateY(30px)}}
+.stx{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}
+.stx div{background:var(--cd);border:1px solid var(--bd);border-radius:18px;padding:14px 8px;text-align:center;box-shadow:var(--sh);animation:up .6s var(--ease) both}
+.stx b{display:block;font-size:1.8rem;font-weight:800;color:var(--ac);font-variant-numeric:tabular-nums;line-height:1.1}.stx span{font-size:.74rem;color:var(--mu);font-weight:700}
+.tabs{display:flex;gap:6px;margin:18px 0 4px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
+.tabs button{flex:none;background:var(--cd);border:1.5px solid var(--bd);border-radius:99px;padding:9px 15px;font-weight:700;font-size:.88rem;cursor:pointer;display:flex;gap:7px;align-items:center;transition:.25s var(--ease)}
+.tabs button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac);transform:translateY(-1px)}
+.tabs em{font-style:normal;background:var(--bg);color:var(--tx);border-radius:99px;font-size:.74rem;padding:1px 8px;min-width:22px;text-align:center}.tabs button.on em{background:#ffffff30;color:inherit}.tabs em.hot{background:var(--no);color:#fff}
+.pane{display:none}.pane.on{display:block;animation:up .45s var(--ease) both}
+.it{display:flex;gap:12px;align-items:center;padding:14px 0;border-top:1px solid var(--bd);animation:up .5s var(--ease) both;animation-delay:var(--d,0s)}.it:first-child{border:0}.it>div{flex:1;min-width:0}
+.sb{width:46px;height:46px;border-radius:14px;flex:none;background:linear-gradient(135deg,#ffc94d,#fbb117);color:#0b2860;display:grid;place-items:center;font-weight:800;font-size:1.05rem}
+.sb.c{background:linear-gradient(135deg,#34d57a,#16a34a);color:#fff}.sb.w2{background:linear-gradient(135deg,#f0577a,#be123c);color:#fff}
+.it .m{font-size:.84rem;color:var(--mu)}.it .m a{color:var(--ac);font-weight:600;text-decoration:none}
+.tag{font-size:.7rem;font-weight:800;padding:2px 9px;border-radius:99px;background:var(--pt);color:#000;margin-left:6px;vertical-align:middle}
+.ac{display:flex;gap:6px;flex-direction:column}@media(min-width:520px){.ac{flex-direction:row}}
+.em{text-align:center;padding:34px 10px;color:var(--mu)}.em b{display:block;font-size:2rem}
+.gr{display:grid;gap:0}@media(min-width:520px){.gr{grid-template-columns:1fr 1fr;gap:0 12px}}
+.rf{font-size:.76rem;color:var(--mu);text-align:center;margin:16px 0 40px}
+</style></head><body>
+<div id="lg" class="w"><div class="lgc"><img src="/logo.png" alt="The Success Path Library" width="260" height="150"><div class="cd" style="text-align:left"><h2 style="font-size:1.3rem">Admin login</h2><p class="mu" style="font-size:.9rem">Apna admin token daaliye</p><label for="tk">Token</label><input id="tk" type="password" placeholder="Admin token" autocomplete="current-password"><div class="err" id="er"></div><button class="btn blk" id="go" style="margin-top:6px">Login</button></div></div></div>
 <div id="app" hidden>
-<div class="cd"><h2>Seat reserve karein</h2><input id="s" placeholder="Seat number (1-30)" inputmode="numeric"><select id="t"></select><input id="n" placeholder="Naam"><input id="p" placeholder="Mobile number" inputmode="tel"><div id="e2" style="color:var(--no);margin-top:6px"></div><button class="btn" style="width:100%;margin-top:8px" onclick="rs()">Reserve</button></div>
-<div class="cd"><h2>Pending requests</h2><div id="pd"></div></div>
-<div class="cd"><h2>Confirmed seats</h2><div id="cf"></div></div>
-<div class="cd"><h2>Complaints</h2><div id="cp"></div></div></div></div>
+<div class="top"><div class="w"><img src="/logo-mark.png" alt=""><div><b>Admin</b><small>Success Path Library</small></div><div class="sp"></div><button class="ib" id="th" aria-label="Theme">◐</button><button class="ib" id="lo" aria-label="Logout">${I.logout}</button></div></div>
+<div class="w">
+<div class="stx"><div><b id="c1">0</b><span>Pending</span></div><div style="animation-delay:.08s"><b id="c2">0</b><span>Confirmed</span></div><div style="animation-delay:.16s"><b id="c3">0</b><span>Open complaints</span></div></div>
+<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="cf">Confirmed <em id="b2">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="nb">+ Naya booking</button></div>
+<div class="cd pane on" id="pd"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div>
+<div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in customer ke liye – seat seedha confirmed hogi.</p>
+<div class="gr"><div><label for="s">Seat number (1-30)</label><input id="s" placeholder="Jaise: 7" inputmode="numeric"></div><div><label for="t">Time</label><select id="t"></select></div><div><label for="n">Naam</label><input id="n" placeholder="Customer ka naam"></div><div><label for="p">Mobile number</label><input id="p" placeholder="10 digit number" inputmode="tel"></div></div>
+<div class="err" id="e2"></div><button class="btn blk" id="rs" style="margin-top:6px">Reserve karein</button></div>
+<div class="rf" id="rf"></div></div></div>
+<div id="toasts"></div>
 <script>
-const SL=${JSON.stringify(SL)},$=s=>document.querySelector(s);let tok=sessionStorage.getItem('tk')||'';
-const E=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const lb=m=>m==3?'Poora din':SL.filter((_,i)=>m>>i&1).join(', ');
+const SL=${JSON.stringify(SL)},$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let tok=sessionStorage.getItem('tk')||'';
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const lb=m=>m==3?'Poora din (24 hrs)':SL.filter((_,i)=>m>>i&1).join(', ');
+const ago=t=>{const m=Math.max(0,Math.round((Date.now()/1000-t)/60));return m<1?'abhi':m<60?m+' min pehle':m<1440?Math.round(m/60)+' ghante pehle':Math.round(m/1440)+' din pehle'};
 $('#t').innerHTML=SL.concat(['Poora din (24 hrs)']).map((s,i)=>'<option value='+i+'>'+s+'</option>').join('');
-async function api(u,d){const r=await fetch('/api/admin/'+u,{method:d?'POST':'GET',headers:{'x-admin-token':tok,'content-type':'application/json'},body:d?JSON.stringify(d):undefined});return[r.ok,await r.json()]}
-async function go(){tok=$('#tk').value||tok;const[ok,j]=await api('data');if(!ok){$('#er').textContent=j.error;return}sessionStorage.setItem('tk',tok);$('#lg').hidden=1;$('#app').hidden=0;ren(j)}
-async function rf(){const[ok,j]=await api('data');if(ok)ren(j)}
-function ren(j){const b=j.bookings,row=(x,a)=>'<div class=it><div><b>Seat '+x.seat+'</b> · '+E(x.name)+'<br><span class=mu>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></span></div>'+a+'</div>';
-$('#pd').innerHTML=b.filter(x=>x.status=='pending').map(x=>row(x,'<button class="btn sm" onclick="ac(\\'confirm\\','+x.id+')">Confirm</button><button class="btn g sm" onclick="ac(\\'free\\','+x.id+')">Reject</button>')).join('')||'<p class=mu>Koi pending request nahi</p>';
-$('#cf').innerHTML=b.filter(x=>x.status=='confirmed').map(x=>row(x,'<button class="btn g sm" onclick="ac(\\'free\\','+x.id+')">Seat free karein</button>')).join('')||'<p class=mu>Abhi koi booking nahi</p>';
-$('#cp').innerHTML=j.complaints.map(c=>'<div class=it><div><b>'+E(c.category)+'</b>'+(c.seat?' · Seat '+c.seat:'')+(c.status=='open'?' <span class=tag>open</span>':'')+'<br>'+E(c.message)+'<br><span class=mu>'+E(c.name)+' · '+E(c.phone)+'</span></div>'+(c.status=='open'?'<button class="btn sm" onclick="ac(\\'resolve\\','+c.id+')">Resolved</button>':'')+'</div>').join('')||'<p class=mu>Koi complaint nahi</p>'}
-async function ac(a,id){await api(a,{id});rf()}
-async function rs(){const v=+$('#t').value,[ok,j]=await api('book',{seat:$('#s').value,plan:v==2?'24h':'6h',slot:v,name:$('#n').value,phone:$('#p').value});
-if(!ok){$('#e2').textContent=j.error;return}$('#e2').textContent='';['s','n','p'].forEach(i=>$('#'+i).value='');rf()}
-try{document.documentElement.dataset.t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'}catch(e){}
-if(tok)go();
+function toast(m,bad){const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.textContent=m;$('#toasts').append(t);setTimeout(()=>{t.classList.add('out');setTimeout(()=>t.remove(),400)},2800)}
+document.addEventListener('pointerdown',e=>{const b=e.target.closest('.btn');if(!b)return;const r=b.getBoundingClientRect(),s=Math.max(r.width,r.height)*2,x=document.createElement('span');x.className='rp';x.style.cssText='width:'+s+'px;height:'+s+'px;left:'+(e.clientX-r.left-s/2)+'px;top:'+(e.clientY-r.top-s/2)+'px';b.append(x);setTimeout(()=>x.remove(),600)});
+$('#th').onclick=()=>{const d=document.documentElement,n=d.dataset.t=='dark'?'light':'dark';d.dataset.t=n;try{localStorage.t=n}catch(e){}};
+async function api(u,d){try{const r=await fetch('/api/admin/'+u,{method:d?'POST':'GET',headers:{'x-admin-token':tok,'content-type':'application/json'},body:d?JSON.stringify(d):undefined});let j={};try{j=await r.json()}catch(e){}return[r.ok,j]}catch(e){return[false,{error:'Internet check kijiye'}]}}
+async function login(){const b=$('#go');tok=$('#tk').value||tok;b.disabled=1;b.classList.add('ld');const[ok,j]=await api('data');b.disabled=0;b.classList.remove('ld');
+if(!ok){$('#er').textContent=j.error||'Login nahi hua';tok='';sessionStorage.removeItem('tk');return}
+sessionStorage.setItem('tk',tok);$('#lg').hidden=1;$('#app').hidden=0;ren(j);setInterval(()=>{if(!document.hidden)rf(true)},20000)}
+async function rf(q){const[ok,j]=await api('data');if(ok){ren(j);if(!q)toast('Refresh ho gaya')}}
+$('#go').onclick=login;$('#tk').onkeydown=e=>{if(e.key=='Enter')login()};
+$('#lo').onclick=()=>{sessionStorage.removeItem('tk');location.reload()};
+$('#tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;$$('#tabs button').forEach(x=>x.classList.toggle('on',x==b));$$('.pane').forEach(p=>p.classList.toggle('on',p.id==b.dataset.p))};
+function ren(j){const b=j.bookings,pn=b.filter(x=>x.status=='pending'),cf=b.filter(x=>x.status=='confirmed'),op=j.complaints.filter(c=>c.status=='open');
+const row=(x,a,i,c)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+'</div><div class=m><a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a> · <a target=_blank rel=noopener href="https://wa.me/91'+E(x.phone)+'">WhatsApp</a></div></div><div class=ac>'+a+'</div></div>';
+const empty=(i,t)=>'<div class=em><b>'+i+'</b>'+t+'</div>';
+$('#pd').innerHTML=pn.map((x,i)=>row(x,'<button class="btn sm" data-a=confirm data-id='+x.id+'>Confirm</button><button class="btn g sm" data-a=free data-q="Request reject karein?" data-id='+x.id+'>Reject</button>',i,'')).join('')||empty('🎉','Koi pending request nahi');
+$('#cf').innerHTML=cf.map((x,i)=>row(x,'<button class="btn g sm" data-a=free data-q="Seat free karein?" data-id='+x.id+'>Seat free karein</button>',i,'c')).join('')||empty('🪑','Abhi koi confirmed booking nahi');
+$('#cp').innerHTML=j.complaints.map((c,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+(c.seat||'!')+'</div><div><b>'+E(c.category)+'</b>'+(c.status=='open'?'<span class=tag>open</span>':'')+'<div>'+E(c.message)+'</div><div class=m>'+E(c.name)+' · <a href="tel:'+E(c.phone)+'">'+E(c.phone)+'</a> · '+ago(c.created_at)+'</div></div>'+(c.status=='open'?'<button class="btn sm" data-a=resolve data-id='+c.id+'>Resolved</button>':'')+'</div>').join('')||empty('✨','Koi complaint nahi');
+$('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=$('#b2').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;
+$('#b1').classList.toggle('hot',pn.length>0);$('#b3').classList.toggle('hot',op.length>0);$('#rf').textContent='Last update: '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})+' · har 20 sec me auto refresh'}
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b)return;if(b.dataset.q&&!confirm(b.dataset.q))return;b.disabled=1;b.classList.add('ld');
+const[ok,j]=await api(b.dataset.a,{id:+b.dataset.id});if(!ok){toast(j.error||'Error',1);b.disabled=0;b.classList.remove('ld');return}
+toast({confirm:'Seat confirm ho gayi ✓',free:'Seat free ho gayi',resolve:'Complaint resolved ✓'}[b.dataset.a]||'Done');rf(true)});
+$('#rs').onclick=async()=>{const b=$('#rs'),v=+$('#t').value;b.disabled=1;b.classList.add('ld');
+const[ok,j]=await api('book',{seat:$('#s').value,plan:v==2?'24h':'6h',slot:v,name:$('#n').value,phone:$('#p').value});b.disabled=0;b.classList.remove('ld');
+if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p'].forEach(i=>$('#'+i).value='');toast('Seat reserve ho gayi ✓');rf(true)};
+if(tok)login();
 </script></body></html>`;
