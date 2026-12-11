@@ -1,0 +1,8 @@
+name = "success-path-library"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "library-db"
+database_id = "7b9f75d2-c677-4d64-b9ad-9485d0b3b0e8"
