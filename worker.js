@@ -97,7 +97,8 @@ h1{font-size:1.35rem;line-height:1.2}#tg{margin-left:auto;background:none;border
 #ch button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac)}
 .row{display:flex;gap:8px;justify-content:center;margin:8px 0}.row i{width:18px}
 .seat{width:44px;height:44px;border-radius:12px 12px 6px 6px;border:0;font-weight:700;color:#fff;cursor:pointer;animation:pop .45s cubic-bezier(.3,1.6,.5,1) both;transition:transform .15s,background .3s}
-.seat:hover{transform:translateY(-3px)}.free{background:var(--ok)}.part{background:var(--pt)}.busy{background:var(--no);opacity:.85}
+.seat:hover{transform:translateY(-3px)}.free{background:var(--ok)}.pend{background:var(--pt)}.part{background:#7c6ff0}.busy{background:var(--no);opacity:.85}
+.it2{display:flex;justify-content:space-between;padding:9px 0;border-top:1px solid var(--bd)}.freec{color:var(--ok)}.pendc{color:var(--pt)}.busyc{color:var(--no)}
 @keyframes pop{from{opacity:0;transform:scale(.4) translateY(10px)}}
 .lg{display:flex;gap:14px;justify-content:center;font-size:.8rem;color:var(--mu);margin-top:10px}.lg s{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;text-decoration:none}
 .pr{display:flex;gap:10px}.pr div{flex:1;text-align:center;padding:12px;border-radius:12px;background:var(--bg)}.pr b{display:block;font-size:1.5rem;color:var(--ac)}
@@ -107,8 +108,8 @@ h1{font-size:1.35rem;line-height:1.2}#tg{margin-left:auto;background:none;border
 footer{text-align:center;padding:28px 0 40px;color:var(--mu);font-size:.85rem}footer a{color:var(--ac)}</style></head><body><div class="w">
 <header><div id="logo">SP</div><h1>The Success Path Library</h1><button id="tg" onclick="th()" aria-label="Theme">◐</button></header>
 <div class="cd"><div class="mu">Abhi free seats</div><div class="big"><b id="cnt">–</b><span class="mu">/ 30</span></div>
-<div id="ch"></div><div id="map"></div>
-<div class="lg"><span><s style="background:var(--ok)"></s>Free</span><span><s style="background:var(--pt)"></s>Kuch slot booked</span><span><s style="background:var(--no)"></s>Occupied</span></div></div>
+<div class="mu" style="margin-top:12px">Pehle time chuniye</div><div id="ch"></div><div id="map"></div>
+<div class="lg"><span><s style="background:var(--ok)"></s>Free</span><span><s style="background:var(--pt)"></s>Pending</span><span><s style="background:var(--no)"></s>Occupied</span><span><s style="background:#7c6ff0"></s>Aadha booked</span></div></div>
 <div class="cd"><h2>Fees</h2><div class="pr"><div><b>₹300</b><span class="mu">6 ghante</span></div><div><b>₹600</b><span class="mu">24 ghante</span></div></div></div>
 <div class="cd"><h2>Library se baat kijiye</h2><p class="mu">Kothi Chowk, Belsand, Sitamarhi</p>
 <div class="pr" style="margin-top:10px"><a class="btn" style="text-align:center;text-decoration:none" href="tel:+919031723800">Call karein</a><a class="btn g" style="text-align:center;text-decoration:none" href="https://wa.me/${PHONE}">WhatsApp</a></div>
@@ -124,18 +125,19 @@ function th(){const d=document.documentElement,n=d.dataset.t=='dark'?'light':'da
 try{document.documentElement.dataset.t=localStorage.t||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}
 $('#ch').innerHTML=SL.concat(['Poora din']).map((s,i)=>'<button onclick="ps('+i+')">'+s+'</button>').join('');
 function ps(i){sel=i;[...$('#ch').children].forEach((b,j)=>b.classList.toggle('on',j==i));draw()}
-function st(n){let t=0;bk.forEach(b=>{if(b.seat==n)t|=b.slots});if(sel==2)return t==0?'free':t==3?'busy':'part';return t&(1<<sel)?'busy':'free'}
+function ss(n,i){let r='free';bk.forEach(b=>{if(b.seat==n&&(b.slots>>i&1)){if(b.status=='confirmed')r='busy';else if(r=='free')r='pend'}});return r}
+function st(n){if(sel<2)return ss(n,sel);const a=ss(n,0),b=ss(n,1);if(a=='free'&&b=='free')return'free';if(a==b)return a;return'part'}
 function draw(){let h='',n=0,f=0;for(let r=0;r<ROWS;r++){h+='<div class=row>';for(let c=0;c<COLS;c++){n++;if(c==AISLE)h+='<i></i>';const s=st(n);if(s=='free')f++;h+='<button class="seat '+s+'" style="animation-delay:'+n*22+'ms" onclick="pk('+n+')">'+n+'</button>'}h+='</div>'}$('#map').innerHTML=h;$('#cnt').textContent=f}
 async function load(){try{bk=await(await fetch('/api/seats')).json()}catch(e){}draw()}
 function op(h){$('#sh').innerHTML=h;$('#ov').classList.add('on');$('#sh').classList.add('on')}
 function cl(){$('#ov').classList.remove('on');$('#sh').classList.remove('on')}
 function pk(n){const s=st(n),t=sel==2?'Poora din (24 ghante) · ₹600':SL[sel]+' · ₹300';
-if(s!='free')return op('<h2>Seat '+n+'</h2><p class=mu style="margin:8px 0 14px">'+(s=='part'?'Is seat ke kuch slot booked hain. Poore din ke liye koi aur seat chuniye ya ek slot chuniye.':'Ye seat is time ke liye occupied hai. Koi aur seat ya time chuniye.')+'</p><button class=btn style="width:100%" onclick=cl()>Theek hai</button>');
+if(s!='free'){const nm={free:'Free',pend:'Pending – owner approval baaki',busy:'Occupied'};const ls=SL.map((x,i)=>'<div class=it2><span>'+x+'</span><b class="'+ss(n,i)+'c">'+nm[ss(n,i)]+'</b></div>').join('');return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 10px">'+(s=='pend'?'Is time ke liye request pending hai. Owner approve karenge tab hi ye occupied hogi.':s=='busy'?'Ye seat is time ke liye occupied hai.':'Is seat ke kuch time booked ya pending hain. Ek time chuniye ya koi aur seat dekhiye.')+'</p>'+ls+'<button class=btn style="width:100%;margin-top:12px" onclick=cl()>Theek hai</button>')}
 op('<h2>Seat '+n+' reserve karein</h2><p class=mu>'+t+'</p><input id=nm placeholder="Aapka naam" autocomplete=name><input id=pn placeholder="Mobile number" inputmode=tel autocomplete=tel><div id=er></div><button class=btn style="width:100%;margin-top:6px" id=sb onclick="bs('+n+')">Request bhejein</button>')}
 async function post(u,d){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(d)});return[r.ok,await r.json()]}
 async function bs(n){$('#sb').disabled=1;const[ok,j]=await post('/api/book',{seat:n,plan:sel==2?'24h':'6h',slot:sel,name:$('#nm').value,phone:$('#pn').value});
 if(!ok){$('#er').textContent=j.error;$('#sb').disabled=0;return}
-op('<h2>Request mil gayi ✓</h2><p class=mu style="margin:8px 0 14px">Seat '+n+' ke liye library owner aapse jald contact karenge.</p><button class=btn style="width:100%" onclick=cl()>Theek hai</button>');load()}
+op('<h2>Request mil gayi ✓</h2><p class=mu style="margin:8px 0 14px">Seat '+n+' ab Pending hai. Owner confirm karenge tab ye booked hogi, aur wo aapse contact karenge.</p><button class=btn style="width:100%" onclick=cl()>Theek hai</button>');load()}
 function cm(){op('<h2>Complaint</h2><input id=nm placeholder="Aapka naam"><input id=pn placeholder="Mobile number" inputmode=tel><input id=sn placeholder="Seat number (optional)" inputmode=numeric><select id=ct><option>AC / Pankha</option><option>Light</option><option>Shor</option><option>Safai</option><option>Other</option></select><textarea id=ms rows=3 placeholder="Kya problem hai?"></textarea><div id=er></div><button class=btn style="width:100%;margin-top:6px" id=sb onclick=cs()>Complaint bhejein</button>')}
 async function cs(){$('#sb').disabled=1;const[ok,j]=await post('/api/complaint',{name:$('#nm').value,phone:$('#pn').value,seat:$('#sn').value,category:$('#ct').value,message:$('#ms').value});
 if(!ok){$('#er').textContent=j.error;$('#sb').disabled=0;return}
