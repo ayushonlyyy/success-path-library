@@ -359,7 +359,7 @@ h1,h2,h3{line-height:1.15;letter-spacing:-.02em}.mu{color:var(--mu)}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}`;
 
 // Receipt ki photo (canvas) – admin aur verify page dono isi ko use karte hain.
-function drawReceipt(d, logo, owner, url) {
+const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
   const c = document.createElement('canvas'), W = 1080, Ht = 1500, g = c.getContext('2d');
   c.width = W; c.height = Ht;
   const dt = (i) => i.split('-').reverse().join('/');
@@ -407,9 +407,9 @@ function drawReceipt(d, logo, owner, url) {
   T('Verify: ' + url, W / 2, 1425, 24, '#0e1938', 600, 'center', W - 80);
   T('Computer generated receipt. Asli hone ki jaanch upar diye link se karein.', W / 2, 1465, 22, '#5a6590', 500, 'center');
   return c;
-}
+}`;
 const QRJS = '<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" defer></script>';
-const loadLogo = "const LOGO=new Image();LOGO.src='/logo-mark.png';const logoReady=new Promise(r=>{LOGO.onload=LOGO.onerror=r});";
+const loadLogo = "const LOGO=new Image();LOGO.src='/logo-mark.png';const logoReady=new Promise(r=>{LOGO.onload=LOGO.onerror=r;setTimeout(r,1500)});";
 
 const RPAGE = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Receipt verify – The Success Path Library</title>${HEAD}${QRJS}
@@ -419,7 +419,7 @@ const RPAGE = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta 
 const s=document.getElementById('s');
 if(!d){s.className='s no';s.textContent='Ye receipt valid nahi hai.'}
 else addEventListener('load',async()=>{await logoReady;const im=document.getElementById('im');im.src=drawReceipt(d,LOGO,'${OWNER}',location.href).toDataURL('image/png');im.hidden=false;s.textContent='✓ Asli receipt · '+d.no+' · ₹'+d.amount+' · '+d.name});
-${drawReceipt.toString()}
+${DRAW}
 </script></body></html>`;
 
 const HOME = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -791,12 +791,12 @@ body{background:var(--bg)}.w{max-width:760px}
 <script>
 const SL=${JSON.stringify(SL)},PR=${JSON.stringify(PRICE)},OF=${JSON.stringify(OFFER)},MASK=[1,2,3,7],PUBN=${PUBLIC},$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let tok='',timer=0,RC=null;
 ${loadLogo}
-${drawReceipt.toString()}
+${DRAW}
 async function receipt(id){mo('<h2>Receipt ban rahi hai…</h2>');const[ok,d]=await api('receipt',{id});if(!ok){mc();return toast(d.error||'Error',1)}
-await logoReady;const url=location.origin+'/r/'+d.key,cv=drawReceipt(d,LOGO,'${OWNER}',url);
+try{await logoReady;const url=location.origin+'/r/'+d.key,cv=drawReceipt(d,LOGO,'${OWNER}',url);
 const blob=await new Promise(r=>cv.toBlob(r,'image/png'));RC={file:new File([blob],d.no+'.png',{type:'image/png'})};
 const msg='Namaste '+d.name+', aapki fees ₹'+d.amount+' mil gayi. Receipt '+d.no+':\\n'+url+'\\n– '+'${OWNER}'+', The Success Path Library';
-mo('<h2>Receipt taiyaar</h2><img class=rim alt=Receipt src="'+cv.toDataURL('image/png')+'"><a class="btn wa blk" target=_blank rel=noopener href="https://wa.me/91'+E(d.phone)+'?text='+encodeURIComponent(msg)+'">'+E(d.name)+' ke WhatsApp par bhejein</a><button class="btn g blk" id=shr style="margin-top:10px">Photo share karein</button><button class="btn g blk" data-x style="margin-top:10px">Band karein</button>')}
+mo('<h2>Receipt taiyaar</h2><img class=rim alt=Receipt src="'+cv.toDataURL('image/png')+'"><a class="btn wa blk" target=_blank rel=noopener href="https://wa.me/91'+E(d.phone)+'?text='+encodeURIComponent(msg)+'">'+E(d.name)+' ke WhatsApp par bhejein</a><button class="btn g blk" id=shr style="margin-top:10px">Photo share karein</button><button class="btn g blk" data-x style="margin-top:10px">Band karein</button>')}catch(e){mc();toast('Receipt nahi bani: '+e.message,1)}}
 async function sharePic(){const f=RC.file;if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]})}catch(e){}}else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();toast('Photo download ho gayi')}}
 const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const lb=m=>m==7?'24 ghante (din-raat)':m==3?'12 ghante (6 AM – 6 PM)':SL.filter((_,i)=>m>>i&1).join(', ');
