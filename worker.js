@@ -2,7 +2,7 @@
 // Static files (logo, icons, manifest) assets/ folder se serve hote hain.
 // Bindings: DB (D1). Secrets: ADMIN_TOKEN, TG_TOKEN, TG_CHAT_ID (+ optional TG_CHAT_ID2 / ya comma se 2 id). Cron: roz subah 8 baje fees reminder (Telegram).
 const SL = ['6 AM – 12 PM', '12 PM – 6 PM'];
-const TOTAL = 40, PUBLIC = 30, PHONE = '919031723800'; // seat 31-40 office wale ke liye (sirf admin book kar sakta hai)
+const TOTAL = 40, PUBLIC = 40, PHONE = '919031723800'; // total 40 seats (1-40), sab website se book hoti hain
 const MAP = 'https://maps.app.goo.gl/vttMbw7NjjYGMciZ8?g_st=ac';
 // slots mask: 1 = subah (6h), 2 = dopahar (6h), 3 = 12 ghante (dono), 7 = 24 ghante (din-raat)
 const PRICE = { 1: 300, 2: 300, 3: 600, 7: 800 };   // monthly fees (30 din, advance)
@@ -66,7 +66,6 @@ async function book(b, env, ctx, admin) {
   const seat = +b.seat, slot = +b.slot;
   const name = String(b.name || '').trim().slice(0, 60), phone = ph(b.phone), address = String(b.address || '').trim().slice(0, 150);
   if (!(seat >= 1 && seat <= TOTAL)) return J({ error: 'Seat number galat hai' }, 400);
-  if (!admin && seat > PUBLIC) return J({ error: 'Seat 31 se 40 office wale ke liye hain. Seat 1 se 30 me se chuniye.' }, 400);
   if (plan === '6h' && !(slot >= 0 && slot <= 1)) return J({ error: 'Time slot chuniye' }, 400);
   if (name.length < 2) return J({ error: 'Naam likhiye' }, 400);
   if (!/^[6-9]\d{9}$/.test(phone)) return J({ error: 'Sahi 10 digit number likhiye' }, 400);
@@ -370,8 +369,8 @@ section{padding:56px 0 0}
 .of{margin-top:14px;padding:9px 12px;border-radius:12px;background:#fbb11722;border:1px dashed #fbb117;font-weight:700;font-size:.84rem}
 .pc.gl .of{background:#0b286014;border-color:#0b2860;font-size:.9rem}.pc.hi .of{background:#ffffff14;border-color:#ffd36a99;color:#ffe2a0}
 .ofb{display:flex;gap:10px;align-items:center;margin-top:16px;padding:12px 16px;border-radius:16px;background:linear-gradient(135deg,#ffe08a,#fbb117);color:#0b2860;font-weight:700;font-size:.92rem;box-shadow:0 14px 30px -16px #fbb117;max-width:560px}
-.seat.off{--c:#64748b;background:linear-gradient(160deg,#a3aed0,#64748b);opacity:.7;cursor:default;max-width:52px}.seat.off:hover{transform:none;filter:none}
-.offr{margin-top:14px;padding:16px 12px 14px;text-align:center}.offr .tp{font-size:.72rem;font-weight:800;letter-spacing:.14em;color:var(--mu);margin-bottom:8px}.offr p{font-size:.82rem;color:var(--mu);margin-top:14px;font-weight:600}
+
+
 .sheetof{margin-top:12px;padding:10px 12px;border-radius:12px;background:#fbb11722;border:1px dashed #fbb117;font-size:.85rem;font-weight:600}
 .ab{max-width:640px;margin-top:22px}.gr2{display:grid;gap:0 12px}@media(min-width:520px){.gr2{grid-template-columns:2fr 1fr}}
 /* contact */
@@ -410,20 +409,19 @@ footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:c
 <h1>Padhai ka <em>shaant ghar</em>, success ka seedha raasta</h1>
 <p class="lead">Belsand ki apni self-study library. Seat dekhiye, time chuniye aur 1 minute me request bhej dijiye – bina line me lage.</p>
 <div class="ctas"><a class="btn gold" href="#seats">Seat reserve karein ${I.arrow}</a><a class="btn g" href="tel:+919031723800">${I.phone} Call karein</a></div></div>
-<div class="hc"><img class="mk" src="/logo-mark.png" alt="The Success Path Library logo" width="210" height="136"><div class="big"><b id="cnt">–</b><span style="opacity:.7">/ 30</span></div><div class="lb" id="hl">free seats abhi</div></div>
+<div class="hc"><img class="mk" src="/logo-mark.png" alt="The Success Path Library logo" width="210" height="136"><div class="big"><b id="cnt">–</b><span style="opacity:.7">/ 40</span></div><div class="lb" id="hl">free seats abhi</div></div>
 </div></header>
 
 <main class="w" id="main">
 <div class="st rv"><div><b>40</b><span>Total seats</span></div><div><b>₹300</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
 <div class="qa"><a class="cd rv" href="#absent">${I.clock}<b>Absent batayein</b></a><a class="cd rv" style="--rd:.08s" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
-<section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Main hall me seat 1 se 30 hain. Seat 31 se 40 alag Office Room me hain.</p>
+<section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Library hall me total 40 seats hain (seat 1 se 40).</p>
 <div class="sg"><div class="cd rv"><div class="mu" style="font-weight:600;font-size:.9rem">Time slot</div>
 <div class="seg" id="seg"><i></i><button class="on" data-i="0">Subah<small>6 AM–12 PM</small></button><button data-i="1">Dopahar<small>12 PM–6 PM</small></button><button data-i="2">12 ghante<small>6 AM–6 PM</small></button><button data-i="3">24 ghante<small>din-raat</small></button></div>
 <div class="fc"><b id="cnt2">–</b><span class="mu">seats free hain</span></div>
 <div class="lg"><span><s style="background:var(--ok)"></s>Free<b id="nf">0</b></span><span><s style="background:var(--pt)"></s>Pending<b id="np">0</b></span><span><s style="background:var(--no)"></s>Occupied<b id="nb">0</b></span><span><s style="background:var(--pu)"></s>Aadha booked<b id="nh">0</b></span></div></div>
-<div class="cd hall rv" style="--rd:.1s"><div class="tp">LIBRARY HALL</div><div id="map" class="wv"><div class="sk"></div></div><div class="door">ENTRY</div></div>
-<div class="cd offr rv" style="--rd:.15s"><div class="tp">OFFICE ROOM</div><div id="off"></div><p>Seat 31 se 40 office wale students ke liye hain. Inki booking website se nahi hoti.</p></div></div></section>
+<div class="cd hall rv" style="--rd:.1s"><div class="tp">LIBRARY HALL</div><div id="map" class="wv"><div class="sk"></div></div><div class="door">ENTRY</div></div></div></section>
 
 <section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Fees advance me aur 30 din ke liye hoti hai. Koi hidden charge nahi.</p>
 <div class="ofb">${I.sparkle}<span>New Join Offer: naye students ko pehle mahine 24 ghante sirf ₹${OFFER[7]}</span></div>
@@ -456,7 +454,7 @@ footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:c
 <a class="fw" href="https://wa.me/${PHONE}" target="_blank" rel="noopener" aria-label="WhatsApp">${I.chat}</a>
 <div id="ov"></div><div id="sh" role="dialog" aria-modal="true"></div><div id="toasts"></div>
 <script>
-const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','12 ghante','24 ghante'],PR=[${PRICE[1]},${PRICE[2]},${PRICE[3]},${PRICE[7]}],OF=[${OFFER[1]},${OFFER[2]},${OFFER[3]},${OFFER[7]}],ROWS=5,COLS=6,AISLE=3,PHONE='${PHONE}';
+const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','12 ghante','24 ghante'],PR=[${PRICE[1]},${PRICE[2]},${PRICE[3]},${PRICE[7]}],OF=[${OFFER[1]},${OFFER[2]},${OFFER[3]},${OFFER[7]}],ROWS=8,COLS=5,AISLE=3,PHONE='${PHONE}';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let sel=0,bk=[];
 const tlabel=()=>sel==3?'24 ghante (din-raat)':sel==2?'12 ghante (6 AM – 6 PM)':SL[sel];
@@ -478,7 +476,7 @@ function cu(el,to){const from=+el.dataset.v||0;el.dataset.v=to;if(RM||from==to){
 /* seats */
 function ss(n,i){let r='free';bk.forEach(b=>{if(b.seat==n&&(b.slots>>i&1)){if(b.status=='confirmed')r='busy';else if(r=='free')r='pend'}});return r}
 function st(n){if(sel<2)return ss(n,sel);const a=ss(n,0),b=ss(n,1);if(a=='free'&&b=='free')return'free';if(a==b)return a;return'part'}
-function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for(let c=0;c<COLS;c++){n++;if(c==AISLE)h+='<i class="ai"></i>';h+='<button class="seat free" style="--d:'+((r+c)*55)+'ms" data-n="'+n+'" aria-label="Seat '+n+'"><span>'+n+'</span></button>'}h+='</div>'}$('#map').innerHTML=h;let o='';for(let r=0;r<2;r++){o+='<div class="row">';for(let c=0;c<5;c++){const n=31+r*5+c;o+='<button class="seat off" data-n="'+n+'" aria-label="Seat '+n+' office"><span>'+n+'</span></button>'}o+='</div>'}$('#off').innerHTML=o}
+function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for(let c=0;c<COLS;c++){n++;if(c==AISLE)h+='<i class="ai"></i>';h+='<button class="seat free" style="--d:'+((r+c)*55)+'ms" data-n="'+n+'" aria-label="Seat '+n+'"><span>'+n+'</span></button>'}h+='</div>'}$('#map').innerHTML=h}
 function draw(){const c={free:0,pend:0,busy:0,part:0};$$('#map .seat').forEach(el=>{const s=st(+el.dataset.n);el.className='seat '+s;c[s]++});
 cu($('#cnt'),c.free);cu($('#cnt2'),c.free);$('#nf').textContent=c.free;$('#np').textContent=c.pend;$('#nb').textContent=c.busy;$('#nh').textContent=c.part;$('#hl').textContent='free seats · '+TN[sel]+' slot'}
 function wave(){const m=$('#map');m.classList.remove('wv');void m.offsetWidth;m.classList.add('wv')}
@@ -494,7 +492,7 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-cl]'))cl();if(e
 function bad(id){const el=$(id);el.classList.add('bad');el.focus();setTimeout(()=>el.classList.remove('bad'),500)}
 function conf(){if(RM)return;const c=['#fbb117','#0b2860','#16a34a','#7c6ff0','#fff'];for(let i=0;i<46;i++){const e=document.createElement('i');e.className='cf';e.style.cssText='left:'+(Math.random()*100)+'vw;background:'+c[i%5]+';animation-delay:'+(Math.random()*.5)+'s;animation-duration:'+(1.5+Math.random()*1.4)+'s;border-radius:'+(i%3?'2px':'50%');document.body.append(e);setTimeout(()=>e.remove(),3600)}}
 const OKSVG='<div class="ok"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/><path d="M19 33l9 9 17-19"/></svg></div>';
-function pk(n){if(n>30)return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 14px">Seat 31 se 40 office wale students ke liye hain. Inki booking website se nahi hoti.</p><button class="btn blk" data-cl>Theek hai</button>');const s=st(n);
+function pk(n){const s=st(n);
 if(s!='free'){const nm={free:'Free',pend:'Pending – owner approval baaki',busy:'Occupied',part:'Aadha booked'};const ls=SL.map((x,i)=>'<div class=it2><span>'+x+'</span><b class="'+ss(n,i)+'c">'+nm[ss(n,i)]+'</b></div>').join('');
 return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 12px">'+(s=='pend'?'Is time ke liye request pending hai. Owner approve karenge tab hi ye occupied hogi.':s=='busy'?'Ye seat is time ke liye occupied hai. Koi aur seat dekhiye.':'Is seat ke kuch time booked ya pending hain. Ek time chuniye ya koi aur seat dekhiye.')+'</p>'+ls+'<button class="btn blk" style="margin-top:16px" data-cl>Theek hai</button>')}
 op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span'+(sel==3?' class=g':'')+'>🕒 '+tlabel()+'</span><span'+(sel==3?' class=g':'')+'>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><label for=adr>Address</label><input id=adr placeholder="Gaon / mohalla, post, district" autocomplete=street-address maxlength=150>'+(OF[sel]!=PR[sel]?'<div class=sheetof>New join offer: naye students ko pehla mahina sirf ₹'+OF[sel]+' (uske baad ₹'+PR[sel]+'/mahina). Fees advance me, 30 din ke liye.</div>':'<p class=mu style="font-size:.82rem;margin-top:12px">Fees advance me, 30 din ke liye.</p>')+'<div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
@@ -589,7 +587,7 @@ body{background:var(--bg)}.w{max-width:760px}
 <div class="stx"><div><b id="c1">0</b><span>Pending</span></div><div style="animation-delay:.08s"><b id="c2">0</b><span>Fees due</span></div><div style="animation-delay:.16s"><b id="c3">0</b><span>Open complaints</span></div></div>
 <div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Confirmed <em id="b5">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="ab">Absent <em id="b4">0</em></button><button data-p="nb">+ Naya booking</button></div>
 <div class="cd pane on" id="pd"></div><div class="cd pane" id="fe"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="ab"></div>
-<div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in ke liye – seat seedha confirmed hogi. Seat 31 se 40 office wale ke liye hain.</p>
+<div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in ke liye – seat seedha confirmed hogi. Total 40 seats (1 se 40).</p>
 <div class="gr"><div><label for="s">Seat number (1-40)</label><input id="s" placeholder="Jaise: 7" inputmode="numeric"></div><div><label for="t">Time</label><select id="t"></select></div><div><label for="n">Naam</label><input id="n" placeholder="Customer ka naam"></div><div><label for="p">Mobile number</label><input id="p" placeholder="10 digit number" inputmode="tel"></div></div>
 <label for="ad">Address (optional)</label><input id="ad" placeholder="Gaon / mohalla, post, district">
 <div class="gr"><div><label for="am">Fees mili (₹)</label><input id="am" type="number" inputmode="numeric" placeholder="Rupaye"></div><div><label for="md2">Kaise mili</label><select id="md2"><option value="cash">Cash</option><option value="upi">UPI</option><option value="">Abhi nahi mili</option></select></div></div><div class="hint" id="ah"></div>
@@ -629,7 +627,7 @@ const row=(x,a,i,c,extra)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><di
 /* pending */
 $('#pd').innerHTML=pn.map((x,i)=>row(x,'<button class="btn sm" data-pay='+x.id+' data-k=confirm>Confirm</button><button class="btn g sm" data-a=free data-q="Request reject karein?" data-id='+x.id+'>Reject</button>',i,'','<div class="m fs ok">Fees: '+rs((x.offer?OF:PR)[x.slots])+(x.offer&&OF[x.slots]!=PR[x.slots]?' (New join offer)':'')+'</div>')).join('')||empty('🎉','Koi pending request nahi');
 /* confirmed */
-$('#cf').innerHTML=cf.map((x,i)=>{const f=fs(x);return row(x,'<button class="btn g sm" data-a=free data-q="Seat free karein?" data-id='+x.id+'>Seat free karein</button>',i,'c','<div class="m fs '+f.c+'">'+(x.seat>PUBN?'Office seat':f.t)+'</div>')}).join('')||empty('🪑','Abhi koi confirmed booking nahi');
+$('#cf').innerHTML=cf.map((x,i)=>{const f=fs(x);return row(x,'<button class="btn g sm" data-a=free data-q="Seat free karein?" data-id='+x.id+'>Seat free karein</button>',i,'c','<div class="m fs '+f.c+'">'+f.t+'</div>')}).join('')||empty('🪑','Abhi koi confirmed booking nahi');
 /* fees */
 const fr=cf.filter(x=>x.seat<=PUBN).map(x=>({x,f:fs(x)})).sort((a,c)=>a.f.s-c.f.s||(a.x.paid_till||'').localeCompare(c.x.paid_till||'')||a.x.seat-c.x.seat);
 const G=[['due','Due ho gayi','var(--no)'],['soon','Jaldi due','#f59e0b'],['nr','Fees record nahi','#6b779d'],['ok','Sab theek','var(--ok)']];
