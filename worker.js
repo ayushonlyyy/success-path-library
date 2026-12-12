@@ -211,7 +211,7 @@ export default {
         return res;
       }
       if (p.startsWith('/api/')) await ensure(env);
-      if (p === '/api/seats') return J((await env.DB.prepare('SELECT seat,slots,status FROM bookings WHERE seat<=' + TOTAL + ' AND ' + ACTIVE).all()).results);
+      if (p === '/api/seats') return J((await env.DB.prepare('SELECT seat,slots,status FROM bookings WHERE ' + ACTIVE).all()).results);
       if (post && (p === '/api/book' || p === '/api/absent' || p === '/api/complaint')) {
         if (!(await hasCookie(req, env))) {
           const id = await devId(req, env), key = id ? 'd:' + id : ipKey(req);
@@ -423,7 +423,7 @@ ${DRAW}
 </script></body></html>`;
 
 const HOME = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>The Success Path Library – Belsand Best Library | Owner Vicky Vaibhav</title>
+<title>The Success Path Library – Belsand, Sitamarhi</title>
 <meta name="description" content="Seat dekhiye aur reserve kijiye – The Success Path Library, Kothi Chowk, Belsand, Sitamarhi. Shaant mahaul, padhai ke liye.">
 <meta property="og:title" content="The Success Path Library"><meta property="og:description" content="Live seat availability aur online seat request – Kothi Chowk, Belsand."><meta property="og:image" content="__O__/og-image.png"><meta property="og:type" content="website">
 ${HEAD}
@@ -459,28 +459,23 @@ nav.sc #tg{border-color:var(--bd);background:var(--cd);color:var(--tx)}#tg:hover
 #tg .s{display:none}[data-t=dark] #tg .s{display:block}[data-t=dark] #tg .m{display:none}
 nav .btn{padding:10px 14px;font-size:.85rem;white-space:nowrap}@media(max-width:420px){.br span{font-size:.88rem}.br small{display:none}.br img{width:38px;height:38px}}
 /* hero */
-.hero{position:relative;margin-top:-68px;padding:112px 0 90px;color:#fff;background:linear-gradient(160deg,#0f3279 0%,#0b2860 45%,#061640 100%);overflow:hidden;border-radius:0 0 44px 44px}
-.hero:before,.hero:after{content:"";position:absolute;border-radius:50%;filter:blur(60px);opacity:.5;animation:flt 12s ease-in-out infinite alternate}
-.hero:before{width:380px;height:380px;background:#fbb117;top:-120px;right:-80px;opacity:.28}
-.hero:after{width:420px;height:420px;background:#3a5fd8;bottom:-200px;left:-120px;animation-delay:-5s}
-@keyframes flt{to{transform:translate(40px,30px) scale(1.15)}}
-.stars i{position:absolute;width:var(--z);height:var(--z);background:#ffd36a;clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);opacity:0;animation:tw 3.5s ease-in-out infinite;animation-delay:var(--d)}
-@keyframes tw{50%{opacity:.9;transform:scale(1.3) rotate(20deg)}}
+.hero{position:relative;margin-top:-68px;padding:112px 0 90px;color:#fff;background:#0b2860;overflow:hidden;border-bottom:5px solid var(--gold)}
 .hg{position:relative;display:grid;gap:36px;align-items:center}
-.pill{display:inline-flex;align-items:center;gap:8px;background:#ffffff1a;border:1px solid #ffffff30;padding:7px 14px;border-radius:99px;font-size:.82rem;font-weight:600;backdrop-filter:blur(8px)}
-.dot{width:9px;height:9px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 0 #4ade80aa;animation:pl 1.8s infinite}
-@keyframes pl{to{box-shadow:0 0 0 12px #4ade8000}}
-.hero h1{font-size:clamp(2.1rem,7.4vw,3.7rem);font-weight:800;margin:18px 0 14px}
-.hero h1 em{font-style:normal;background:linear-gradient(90deg,#ffd36a,#fbb117);-webkit-background-clip:text;background-clip:text;color:transparent}
+.pill{display:inline-flex;align-items:center;gap:8px;background:#ffffff14;border:1px solid #ffffff30;padding:6px 12px;border-radius:6px;font-size:.82rem;font-weight:600}
+.hero h1{font-size:clamp(2.8rem,11vw,5.2rem);font-weight:800;line-height:1.02;letter-spacing:-.03em;margin:18px 0 10px;text-transform:uppercase}
+.own{font-size:1.15rem;color:#ffd36a;margin-bottom:14px}.own b{color:#fff}
 .hero p.lead{font-size:1.05rem;color:#cfd9f5;max-width:520px}
 .ctas{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}
 .hero .btn.g{color:#fff;border-color:#ffffff4d}.hero .btn.g:hover{background:#ffffff14;color:#fff;border-color:#fff}
-.hc{position:relative;background:linear-gradient(160deg,#ffffff24,#ffffff0a);border:1px solid #ffffff2e;border-radius:30px;padding:26px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);animation:bob 6s ease-in-out infinite;box-shadow:0 40px 80px -40px #000b}
-@keyframes bob{50%{transform:translateY(-10px)}}
-.hc .mk{width:min(60%,210px);margin:0 auto 10px;display:block;background:#fff;border-radius:26px;padding:10px;box-shadow:0 20px 40px -18px #0009}
+.hc{position:relative;background:#ffffff0f;border:1px solid #ffffff2e;border-radius:14px;padding:26px}
+.hc .mk{width:min(60%,210px);margin:0 auto 10px;display:block;background:#fff;border-radius:14px;padding:10px}
 .hc .big{display:flex;align-items:baseline;justify-content:center;gap:8px;margin-top:14px}.hc .big b{font-size:3.6rem;line-height:1;font-weight:800;color:#ffd36a;font-variant-numeric:tabular-nums}
 .hc .lb{text-align:center;color:#cfd9f5;font-size:.9rem}
 @media(min-width:860px){.hg{grid-template-columns:1.2fr .8fr}.hero{padding:130px 0 110px}}
+.ps{margin-top:18px;border-top:1px solid var(--bd);padding-top:14px}.ps h3{font-size:1rem;margin-bottom:8px}
+.ps table{width:100%;border-collapse:collapse;font-size:.9rem}.ps th{text-align:right;font-size:.75rem;color:var(--mu);font-weight:700;padding:4px 6px}.ps th:first-child{text-align:left}
+.ps td{padding:8px 6px;border-top:1px solid var(--bd);text-align:right;font-weight:800;font-variant-numeric:tabular-nums}.ps td:first-child{text-align:left;font-weight:600}.ps td small{display:block;font-weight:500;font-size:.72rem;color:var(--mu)}
+.ps .pf{color:var(--ok)}.ps .pb{color:var(--no)}.ps p{font-size:.75rem;margin-top:8px}
 /* stats */
 .st{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:-46px;position:relative;z-index:2}
 .st div{background:var(--cd);border:1px solid var(--bd);border-radius:20px;padding:16px 8px;text-align:center;box-shadow:var(--sh)}
@@ -575,34 +570,18 @@ input,select,textarea{font-size:16px}
 .fw{bottom:calc(84px + env(safe-area-inset-bottom));width:50px;height:50px}#toasts{bottom:90px}footer{padding-bottom:130px}.qa{display:none}
 .row{gap:8px}.ai{flex-basis:12px}.hall{padding-left:8px;padding-right:8px}
 }
-
-/* ui polish v2 */
-.best{display:inline-flex;align-items:center;gap:6px;margin:0 10px 10px 0;padding:6px 14px;border-radius:99px;background:linear-gradient(135deg,#ffd36a,#fbb117);color:#0b2860;font-weight:800;font-size:.8rem;letter-spacing:.04em;box-shadow:0 10px 24px -10px #fbb117}
-.own{display:inline-flex;align-items:center;gap:10px;margin-top:18px;padding:8px 16px 8px 8px;border-radius:99px;background:#ffffff1a;border:1px solid #ffffff33}.own span{background:#fbb117;color:#0b2860;font-size:.7rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:4px 10px;border-radius:99px}.own b{font-size:1rem;color:#fff}
-#nv .br small{max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.av{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:26px}@media(min-width:760px){.av{grid-template-columns:repeat(4,1fr)}}
-.avc{padding:16px 14px;border-radius:20px;position:relative;overflow:hidden}.avc:hover{transform:translateY(-4px)}
-.avc b{display:block;font-size:.95rem}.avc small{color:var(--mu);font-weight:600;font-size:.74rem}
-.avn{display:flex;gap:14px;margin-top:12px}.avn span{display:flex;flex-direction:column;font-size:.72rem;font-weight:700;color:var(--mu)}.avn i{font-style:normal;font-size:1.9rem;line-height:1;font-weight:800;font-variant-numeric:tabular-nums}
-.avn .f i{color:var(--ok)}.avn .o i{color:var(--no)}
-.bar{height:7px;border-radius:9px;background:color-mix(in srgb,var(--ok) 30%,var(--bd));margin-top:12px;overflow:hidden}.bar u{display:block;height:100%;background:linear-gradient(90deg,#f0577a,#be123c);border-radius:9px;transition:width .8s var(--ease)}
-.cd{background:linear-gradient(180deg,var(--cd),color-mix(in srgb,var(--cd) 94%,var(--bg)))}
-.cd:hover{border-color:color-mix(in srgb,var(--gold) 55%,var(--bd))}
-.seat{border-radius:16px 16px 10px 10px}
-.sh2{background:linear-gradient(90deg,var(--tx),color-mix(in srgb,var(--tx) 70%,var(--ac)));-webkit-background-clip:text;background-clip:text}
-.hc{box-shadow:0 30px 70px -30px #000a}
-@media(max-width:759px){.av{gap:10px}.avn i{font-size:1.6rem}.own{margin-top:14px}}
 </style></head><body>
 <div id="sp" aria-label="Loading"><div class="sp-in"><div class="sp-w"><div class="sp-c"><img src="/logo.png" alt="The Success Path Library" width="900" height="521"></div></div>
 <div class="sp-t">Success ki raah, yahin se ✦</div><div class="sp-b"><i></i></div></div></div>
 
-<nav id="nv"><div class="w"><a class="br" href="#top"><img src="/logo-mark.png" alt="" width="42" height="42"><span>Success Path Library<small>Belsand Best Library · ${OWNER}</small></span></a><div class="sp"></div>
+<nav id="nv"><div class="w"><a class="br" href="#top"><img src="/logo-mark.png" alt="" width="42" height="42"><span>Belsand Best Library<small>${OWNER} · Belsand, Sitamarhi</small></span></a><div class="sp"></div>
 <button id="tg" aria-label="Theme badlein"><span class="m">${I.moon}</span><span class="s">${I.sun}</span></button><a class="btn gold" href="#seats">Seat dekhein</a></div></nav>
 
-<header class="hero" id="top"><div class="stars" id="stars"></div><div class="w hg">
-<div><span class="best">★ Belsand Best Library</span><span class="pill"><span class="dot"></span>Live seat availability</span>
-<h1>Padhai ka <em>shaant ghar</em>, success ka seedha raasta</h1>
-<p class="lead">Belsand ki apni self-study library. Seat dekhiye, time chuniye aur 1 minute me request bhej dijiye – bina line me lage.</p><div class="own"><span>Owner</span><b>${OWNER}</b></div>
+<header class="hero" id="top"><div class="w hg">
+<div><span class="pill">Live seat availability</span>
+<h1>Belsand Best Library</h1>
+<div class="own">Owner: <b>${OWNER}</b></div>
+<p class="lead">Padhai ka shaant ghar, success ka seedha raasta. Belsand ki apni self-study library. Seat dekhiye, time chuniye aur 1 minute me request bhej dijiye – bina line me lage.</p>
 <div class="ctas"><a class="btn gold" href="#seats">Seat reserve karein ${I.arrow}</a><a class="btn g" href="tel:+919031723800">${I.phone} Call karein</a></div></div>
 <div class="hc"><img class="mk" src="/logo-mark.png" alt="The Success Path Library logo" width="210" height="136"><div class="big"><b id="cnt">–</b><span style="opacity:.7">/ 34</span></div><div class="lb" id="hl">free seats abhi</div></div>
 </div></header>
@@ -612,11 +591,11 @@ input,select,textarea{font-size:16px}
 <div class="qa"><a class="cd rv" href="#absent">${I.clock}<b>Absent batayein</b></a><a class="cd rv" style="--rd:.08s" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
 <section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Library hall me total 34 seats hain (seat 1 se 34).</p>
-<div class="av rv" id="av"></div>
 <div class="sg"><div class="cd rv"><div class="mu" style="font-weight:600;font-size:.9rem">Time slot</div>
 <div class="seg" id="seg"><i></i><button class="on" data-i="0">Subah<small>6 AM–12 PM</small></button><button data-i="1">Dopahar<small>12 PM–6 PM</small></button><button data-i="2">12 ghante<small>6 AM–6 PM</small></button><button data-i="3">24 ghante<small>din-raat</small></button></div>
 <div class="fc"><b id="cnt2">–</b><span class="mu">seats free hain</span></div><button class="btn blk" id="qp" style="margin-top:12px">Koi bhi khali seat lein</button>
-<div class="lg"><span><s style="background:var(--ok)"></s>Free<b id="nf">0</b></span><span><s style="background:var(--pt)"></s>Pending<b id="np">0</b></span><span><s style="background:var(--no)"></s>Occupied<b id="nb">0</b></span><span><s style="background:var(--pu)"></s>Aadha booked<b id="nh">0</b></span></div></div>
+<div class="lg"><span><s style="background:var(--ok)"></s>Free<b id="nf">0</b></span><span><s style="background:var(--pt)"></s>Pending<b id="np">0</b></span><span><s style="background:var(--no)"></s>Occupied<b id="nb">0</b></span><span><s style="background:var(--pu)"></s>Aadha booked<b id="nh">0</b></span></div>
+<div class="ps"><h3>Plan ke hisaab se seats</h3><table><thead><tr><th>Plan</th><th>Khali</th><th>Booked</th></tr></thead><tbody id="pst"></tbody></table><p class="mu">Booked me pending request bhi judi hain.</p></div></div>
 <div class="cd hall rv" style="--rd:.1s"><div class="tp">LIBRARY HALL</div><div id="map" class="wv"><div class="sk"></div></div><div class="door">ENTRY</div></div></div></section>
 
 <section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Fees advance me aur 30 din ke liye hoti hai. Koi hidden charge nahi.</p>
@@ -652,7 +631,7 @@ input,select,textarea{font-size:16px}
 <div class="bn"><a href="#top" class="on">${I.park.replace(/<rect.*$/, '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg>')}<span>Home</span></a><a href="#seats">${I.seat}<span>Seats</span></a><a href="#fees">${I.sparkle}<span>Fees</span></a><a href="#absent">${I.clock}<span>Absent</span></a><button class="cmb">${I.alert}<span>Complaint</span></button></div>
 <div id="ov"></div><div id="sh" role="dialog" aria-modal="true"></div><div id="toasts"></div>
 <script>
-const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','12 ghante','24 ghante'],PR=[${PRICE[1]},${PRICE[2]},${PRICE[3]},${PRICE[7]}],OF=[${OFFER[1]},${OFFER[2]},${OFFER[3]},${OFFER[7]}],ROWS=7,COLS=5,TOT=34,AISLE=3,PHONE='${PHONE}';
+const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','12 ghante','24 ghante'],PR=[${PRICE[1]},${PRICE[2]},${PRICE[3]},${PRICE[7]}],OF=[${OFFER[1]},${OFFER[2]},${OFFER[3]},${OFFER[7]}],ROWS=7,COLS=5,AISLE=3,PHONE='${PHONE}';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let sel=0,bk=[];
 const tlabel=()=>sel==3?'24 ghante (din-raat)':sel==2?'12 ghante (6 AM – 6 PM)':SL[sel];
@@ -660,8 +639,6 @@ const tlabel=()=>sel==3?'24 ghante (din-raat)':sel==2?'12 ghante (6 AM – 6 PM)
 $('#tg').onclick=()=>{const d=document.documentElement,n=d.dataset.t=='dark'?'light':'dark';d.dataset.t=n;try{localStorage.t=n}catch(e){}};
 /* nav scroll */
 const nv=$('#nv');const onS=()=>nv.classList.toggle('sc',scrollY>40);addEventListener('scroll',onS,{passive:true});onS();
-/* stars */
-$('#stars').innerHTML=Array.from({length:16},(_,i)=>'<i style="left:'+(Math.random()*96)+'%;top:'+(Math.random()*92)+'%;--z:'+(8+Math.random()*12)+'px;--d:'+(Math.random()*3.5)+'s"></i>').join('');
 /* reveal */
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
 $$('.rv').forEach(e=>io.observe(e));
@@ -674,12 +651,11 @@ function cu(el,to){const from=+el.dataset.v||0;el.dataset.v=to;if(RM||from==to){
 /* seats */
 function ss(n,i){let r='free';bk.forEach(b=>{if(b.seat==n&&(b.slots>>i&1)){if(b.status=='confirmed')r='busy';else if(r=='free')r='pend'}});return r}
 function st(n){if(sel<2)return ss(n,sel);const a=ss(n,0),b=ss(n,1);if(a=='free'&&b=='free')return'free';if(a==b)return a;return'part'}
-function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for(let c=0;c<COLS&&n<TOT;c++){n++;if(c==AISLE)h+='<i class="ai"></i>';h+='<button class="seat free" style="--d:'+((r+c)*55)+'ms" data-n="'+n+'" aria-label="Seat '+n+'"><span>'+n+'</span></button>'}h+='</div>'}$('#map').innerHTML=h}
+function cnt(i){let f=0,t=0;for(let n=1;n<=34;n++){let s;if(i<2)s=ss(n,i);else if(i==2){const a=ss(n,0),b=ss(n,1);s=a=='free'&&b=='free'?'free':'x'}else{const a=ss(n,0),b=ss(n,1);s=a=='free'&&b=='free'?'free':'x'}if(s=='free')f++;t++}return{f,b:t-f}}
+function pst(){const rows=[['6 ghante','Subah 6 AM–12 PM',0],['6 ghante','Dopahar 12 PM–6 PM',1],['12 ghante','6 AM–6 PM',2],['24 ghante','Din-raat',3]];$('#pst').innerHTML=rows.map(r=>{const c=cnt(r[2]);return'<tr><td><b>'+r[0]+'</b><small>'+r[1]+'</small></td><td class=pf>'+c.f+'</td><td class=pb>'+c.b+'</td></tr>'}).join('')}
+function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for(let c=0;c<COLS;c++){n++;if(n>34)break;if(c==AISLE)h+='<i class="ai"></i>';h+='<button class="seat free" style="--d:'+((r+c)*55)+'ms" data-n="'+n+'" aria-label="Seat '+n+'"><span>'+n+'</span></button>'}h+='</div>'}$('#map').innerHTML=h}
 function draw(){const c={free:0,pend:0,busy:0,part:0};$$('#map .seat').forEach(el=>{const s=st(+el.dataset.n);el.className='seat '+s;c[s]++});
-cu($('#cnt'),c.free);cu($('#cnt2'),c.free);$('#nf').textContent=c.free;$('#np').textContent=c.pend;$('#nb').textContent=c.busy;$('#nh').textContent=c.part;$('#hl').textContent='free seats · '+TN[sel]+' slot';sum()}
-function fr(m){let f=0;for(let n=1;n<=TOT;n++)if(!bk.some(b=>b.seat==n&&(b.slots&m)))f++;return f}
-function sum(){const P=[['Subah (6 ghante)','6 AM–12 PM',1],['Dopahar (6 ghante)','12 PM–6 PM',2],['12 ghante','6 AM–6 PM',3],['24 ghante','din-raat',7]];
-$('#av').innerHTML=P.map(p=>{const f=fr(p[2]),b=TOT-f;return '<div class="cd avc"><b>'+p[0]+'</b><small>'+p[1]+'</small><div class="avn"><span class="f"><i>'+f+'</i>khali</span><span class="o"><i>'+b+'</i>booked</span></div><div class="bar"><u style="width:'+(b/TOT*100)+'%"></u></div></div>'}).join('')}
+cu($('#cnt'),c.free);cu($('#cnt2'),c.free);$('#nf').textContent=c.free;$('#np').textContent=c.pend;$('#nb').textContent=c.busy;$('#nh').textContent=c.part;$('#hl').textContent='free seats · '+TN[sel]+' slot';pst()}
 function wave(){const m=$('#map');m.classList.remove('wv');void m.offsetWidth;m.classList.add('wv')}
 function ps(i){sel=i;$$('#seg button').forEach((b,j)=>b.classList.toggle('on',j==i));$('#seg i').style.transform='translateX('+(i*100)+'%)';$('#seg').dataset.k=i;draw();wave()}
 $('#qp').onclick=()=>{const el=$('#map .seat.free');el?pk(+el.dataset.n):toast('Is time par koi seat khali nahi',1)};
