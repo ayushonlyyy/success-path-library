@@ -6,6 +6,10 @@ compatibility_date = "2025-01-01"
 [assets]
 directory = "./assets"
 
+# Roz subah 8:00 baje (IST) Telegram pe fees reminder
+[triggers]
+crons = ["30 2 * * *"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "library-db"

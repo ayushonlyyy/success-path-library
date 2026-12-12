@@ -1,45 +1,72 @@
 // The Success Path Library - single Cloudflare Worker (site + API + admin)
 // Static files (logo, icons, manifest) assets/ folder se serve hote hain.
-// Bindings: DB (D1). Secrets: ADMIN_TOKEN, TG_TOKEN, TG_CHAT_ID
+// Bindings: DB (D1). Secrets: ADMIN_TOKEN, TG_TOKEN, TG_CHAT_ID (+ optional TG_CHAT_ID2 / ya comma se 2 id). Cron: roz subah 8 baje fees reminder (Telegram).
 const SL = ['6 AM – 12 PM', '12 PM – 6 PM'];
-const TOTAL = 30, PHONE = '919031723800';
+const TOTAL = 40, PUBLIC = 30, PHONE = '919031723800'; // seat 31-40 office wale ke liye (sirf admin book kar sakta hai)
 const MAP = 'https://maps.app.goo.gl/vttMbw7NjjYGMciZ8?g_st=ac';
+// slots mask: 1 = subah (6h), 2 = dopahar (6h), 3 = 12 ghante (dono), 7 = 24 ghante (din-raat)
+const PRICE = { 1: 300, 2: 300, 3: 600, 7: 800 };   // monthly fees (30 din, advance)
+const OFFER = { 1: 300, 2: 300, 3: 600, 7: 700 };   // naye student ka pehla mahina (offer sirf 24 ghante plan par)
 const ACTIVE = "(status='confirmed' OR (status='pending' AND created_at>unixepoch()-86400))";
 const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 const H = (s) => new Response(s, { headers: { 'content-type': 'text/html;charset=utf-8' } });
 const ph = (v) => String(v || '').replace(/\D/g, '').slice(-10);
-// slots mask: 1 = subah (6h), 2 = dopahar (6h), 3 = 12 ghante (dono), 7 = 24 ghante (din-raat)
 const label = (m) => (m === 7 ? '24 ghante (din-raat)' : m === 3 ? '12 ghante (6 AM – 6 PM)' : SL.filter((_, i) => (m >> i) & 1).join(', '));
-const price = (m) => (m === 7 ? 800 : m === 3 ? 600 : 300);
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ ]/g, ' ').replace(/\s+/g, ' ').trim();
 const same = (a, b) => { a = norm(a); b = norm(b); if (!a || !b) return false; if (a === b) return true; const s = a.length < b.length ? a : b, l = s === a ? b : a; return s.length >= 3 && l.includes(s); };
 const istDate = (off) => new Date(Date.now() + 19800000 + off * 864e5).toISOString().slice(0, 10);
-const dlabel = (iso, off) => (off ? 'Kal' : 'Aaj') + ' (' + iso.slice(8, 10) + '/' + iso.slice(5, 7) + ')';
+const addDays = (iso, n) => new Date(Date.parse(iso) + n * 864e5).toISOString().slice(0, 10);
+const days = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+const dmy = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+const dlabel = (iso, off) => (off ? 'Kal' : 'Aaj') + ' (' + dmy(iso) + ')';
+const isoOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s));
 
-// Purane database ko khud update kar deta hai (address column + absences table). Manual migration ki zarurat nahi.
+// Purane database ko khud update kar deta hai (naye columns + tables). Manual migration ki zarurat nahi.
 let ready = null;
 function ensure(env) {
   if (!ready) ready = (async () => {
-    try { await env.DB.prepare('ALTER TABLE bookings ADD COLUMN address TEXT').run(); }
-    catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; }
+    for (const q of [
+      'ALTER TABLE bookings ADD COLUMN address TEXT',
+      'ALTER TABLE bookings ADD COLUMN paid_till TEXT',
+      'ALTER TABLE bookings ADD COLUMN offer INTEGER DEFAULT 0',
+    ]) {
+      try { await env.DB.prepare(q).run(); }
+      catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; }
+    }
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS absences(id INTEGER PRIMARY KEY AUTOINCREMENT,seat INTEGER NOT NULL,name TEXT,slots INTEGER,date TEXT NOT NULL,created_at INTEGER DEFAULT (unixepoch()))').run();
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY AUTOINCREMENT,booking_id INTEGER,seat INTEGER,name TEXT,phone TEXT,slots INTEGER,amount INTEGER NOT NULL,mode TEXT,paid_on TEXT NOT NULL,valid_from TEXT,valid_till TEXT,created_at INTEGER DEFAULT (unixepoch()))').run();
   })().catch((e) => { ready = null; throw e; });
   return ready;
 }
 
+// Telegram: har message sabhi chat id par jaata hai. TG_CHAT_ID me comma laga ke 2 id likh sakte hain (123,456), ya TG_CHAT_ID2 alag secret me daal sakte hain.
 async function tg(env, text) {
-  if (!env.TG_TOKEN || !env.TG_CHAT_ID) return;
-  await fetch('https://api.telegram.org/bot' + env.TG_TOKEN + '/sendMessage', {
+  const ids = [...new Set(String(env.TG_CHAT_ID || '').split(',').concat(String(env.TG_CHAT_ID2 || '').split(',')).map((x) => x.trim()).filter(Boolean))];
+  if (!env.TG_TOKEN || !ids.length) return;
+  await Promise.all(ids.map((id) => fetch('https://api.telegram.org/bot' + env.TG_TOKEN + '/sendMessage', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ chat_id: env.TG_CHAT_ID, text }),
-  }).catch(() => {});
+    body: JSON.stringify({ chat_id: id, text }),
+  }).catch(() => {})));
 }
+
+// Fees record: 30 din ki fees, advance me. Agar fees pehle se chal rahi hai to naye 30 din uske baad se shuru hote hain.
+async function addPayment(env, bk, amount, mode, paidOn) {
+  const on = isoOk(paidOn) && paidOn <= istDate(0) ? paidOn : istDate(0);
+  const start = bk.paid_till && bk.paid_till >= on ? addDays(bk.paid_till, 1) : on;
+  const till = addDays(start, 29);
+  await env.DB.prepare('INSERT INTO payments(booking_id,seat,name,phone,slots,amount,mode,paid_on,valid_from,valid_till) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .bind(bk.id, bk.seat, bk.name, bk.phone, bk.slots, amount, mode === 'upi' ? 'upi' : 'cash', on, start, till).run();
+  await env.DB.prepare('UPDATE bookings SET paid_till=? WHERE id=?').bind(till, bk.id).run();
+  return till;
+}
+const amt = (v) => { const n = Math.round(+v); return n > 0 && n <= 50000 ? n : 0; };
 
 async function book(b, env, ctx, admin) {
   const plan = b.plan === '24h' ? '24h' : b.plan === '12h' ? '12h' : '6h';
   const seat = +b.seat, slot = +b.slot;
   const name = String(b.name || '').trim().slice(0, 60), phone = ph(b.phone), address = String(b.address || '').trim().slice(0, 150);
   if (!(seat >= 1 && seat <= TOTAL)) return J({ error: 'Seat number galat hai' }, 400);
+  if (!admin && seat > PUBLIC) return J({ error: 'Seat 31 se 40 office wale ke liye hain. Seat 1 se 30 me se chuniye.' }, 400);
   if (plan === '6h' && !(slot >= 0 && slot <= 1)) return J({ error: 'Time slot chuniye' }, 400);
   if (name.length < 2) return J({ error: 'Naam likhiye' }, 400);
   if (!/^[6-9]\d{9}$/.test(phone)) return J({ error: 'Sahi 10 digit number likhiye' }, 400);
@@ -47,9 +74,20 @@ async function book(b, env, ctx, admin) {
   const m = plan === '24h' ? 7 : plan === '12h' ? 3 : 1 << slot;
   const hit = await env.DB.prepare('SELECT 1 FROM bookings WHERE seat=? AND (slots&?)!=0 AND ' + ACTIVE).bind(seat, m).first();
   if (hit) return J({ error: 'Ye seat is time pe pehle se booked hai' }, 409);
-  await env.DB.prepare('INSERT INTO bookings(seat,slots,name,phone,status,address) VALUES(?,?,?,?,?,?)')
-    .bind(seat, m, name, phone, admin ? 'confirmed' : 'pending', address).run();
-  if (!admin) ctx.waitUntil(tg(env, '🪑 Naya seat request\nSeat ' + seat + ' · ' + label(m) + ' · ₹' + price(m) +
+  // naya student? (is number se pehle kabhi confirmed booking ya payment nahi hui) -> pehle mahine ka offer
+  const old = await env.DB.prepare("SELECT 1 FROM bookings WHERE phone=? AND status='confirmed' UNION ALL SELECT 1 FROM payments WHERE phone=? LIMIT 1").bind(phone, phone).first();
+  const offer = !old && OFFER[m] !== PRICE[m] ? 1 : 0; // offer sirf 24h plan par
+  const r = await env.DB.prepare('INSERT INTO bookings(seat,slots,name,phone,status,address,offer) VALUES(?,?,?,?,?,?,?)')
+    .bind(seat, m, name, phone, admin ? 'confirmed' : 'pending', address, offer).run();
+  if (admin) {
+    const a = amt(b.amount);
+    if (a) {
+      let id = r && r.meta && r.meta.last_row_id;
+      if (!id) id = (await env.DB.prepare('SELECT id FROM bookings WHERE seat=? AND slots=? AND phone=? ORDER BY id DESC LIMIT 1').bind(seat, m, phone).first()).id;
+      await addPayment(env, { id, seat, name, phone, slots: m, paid_till: null }, a, b.mode, b.paid_on);
+    }
+  } else ctx.waitUntil(tg(env, '🪑 Naya seat request\nSeat ' + seat + ' · ' + label(m) + ' · ₹' + (offer ? OFFER[m] : PRICE[m]) +
+    (offer ? ' (New join offer, pehla mahina)' : '') +
     '\nNaam: ' + name + '\nPhone: ' + phone + '\nAddress: ' + address + '\n\nAdmin portal me confirm kijiye.'));
   return J({ ok: true });
 }
@@ -76,7 +114,21 @@ async function absent(b, env, ctx) {
   return J({ ok: true, seat, date: dlabel(date, off) });
 }
 
+// Roz subah Telegram pe: kiski fees due hai / 3 din me due hogi
+async function dailyDue(env) {
+  await ensure(env);
+  const today = istDate(0);
+  const rows = (await env.DB.prepare("SELECT seat,name,paid_till FROM bookings WHERE status='confirmed' AND seat<=? AND paid_till IS NOT NULL AND paid_till<=? ORDER BY paid_till").bind(PUBLIC, addDays(today, 3)).all()).results;
+  if (!rows.length) return;
+  const late = rows.filter((r) => r.paid_till < today), soon = rows.filter((r) => r.paid_till >= today);
+  let t = '💰 Fees reminder (' + dmy(today) + ')';
+  if (late.length) t += '\n\nDue ho chuki:\n' + late.map((r) => '• Seat ' + r.seat + ' ' + r.name + ' – ' + days(today, r.paid_till) + ' din late').join('\n');
+  if (soon.length) t += '\n\nJaldi due:\n' + soon.map((r) => '• Seat ' + r.seat + ' ' + r.name + ' – ' + (r.paid_till === today ? 'aaj last din' : days(r.paid_till, today) + ' din me (' + dmy(r.paid_till) + ')')).join('\n');
+  await tg(env, t);
+}
+
 export default {
+  async scheduled(ev, env, ctx) { ctx.waitUntil(dailyDue(env).catch(() => {})); },
   async fetch(req, env, ctx) {
     const p = new URL(req.url).pathname, post = req.method === 'POST';
     if (p === '/') return H(HOME.replace(/__O__/g, new URL(req.url).origin));
@@ -98,14 +150,43 @@ export default {
       if (p.startsWith('/api/admin/')) {
         const t = req.headers.get('x-admin-token');
         if (!env.ADMIN_TOKEN || t !== env.ADMIN_TOKEN) return J({ error: 'Token galat hai' }, 401);
-        if (p === '/api/admin/data') return J({
-          bookings: (await env.DB.prepare('SELECT * FROM bookings WHERE ' + ACTIVE + ' ORDER BY seat').all()).results,
-          complaints: (await env.DB.prepare("SELECT * FROM complaints ORDER BY (status='open') DESC, id DESC LIMIT 50").all()).results,
-          absences: (await env.DB.prepare('SELECT * FROM absences WHERE date>=? ORDER BY date, id DESC LIMIT 60').bind(istDate(0)).all()).results,
-        });
+        if (p === '/api/admin/data') {
+          const today = istDate(0);
+          return J({
+            today,
+            bookings: (await env.DB.prepare('SELECT * FROM bookings WHERE ' + ACTIVE + ' ORDER BY seat').all()).results,
+            complaints: (await env.DB.prepare("SELECT * FROM complaints ORDER BY (status='open') DESC, id DESC LIMIT 50").all()).results,
+            absences: (await env.DB.prepare('SELECT * FROM absences WHERE date>=? ORDER BY date, id DESC LIMIT 60').bind(today).all()).results,
+            payments: (await env.DB.prepare('SELECT * FROM payments ORDER BY id DESC LIMIT 500').all()).results,
+            stats: (await env.DB.prepare('SELECT mode, SUM(amount) s, COUNT(*) c FROM payments WHERE paid_on>=? GROUP BY mode').bind(today.slice(0, 7) + '-01').all()).results,
+          });
+        }
         const b = post ? await req.json() : {};
         if (post && p === '/api/admin/book') return book(b, env, ctx, true);
-        if (post && p === '/api/admin/confirm') await env.DB.prepare("UPDATE bookings SET status='confirmed' WHERE id=?").bind(+b.id).run();
+        if (post && p === '/api/admin/confirm') {
+          const bk = await env.DB.prepare('SELECT * FROM bookings WHERE id=?').bind(+b.id).first();
+          if (!bk) return J({ error: 'Booking nahi mili' }, 404);
+          await env.DB.prepare("UPDATE bookings SET status='confirmed' WHERE id=?").bind(bk.id).run();
+          const a = amt(b.amount);
+          return J({ ok: true, till: a ? await addPayment(env, bk, a, b.mode, b.paid_on) : null });
+        }
+        if (post && p === '/api/admin/pay') {
+          const bk = await env.DB.prepare("SELECT * FROM bookings WHERE id=? AND status='confirmed'").bind(+b.id).first();
+          if (!bk) return J({ error: 'Booking nahi mili' }, 404);
+          const a = amt(b.amount);
+          if (!a) return J({ error: 'Sahi rupaye likhiye' }, 400);
+          return J({ ok: true, till: await addPayment(env, bk, a, b.mode, b.paid_on) });
+        }
+        if (post && p === '/api/admin/undopay') {
+          const pay = await env.DB.prepare('SELECT * FROM payments WHERE id=?').bind(+b.id).first();
+          if (!pay) return J({ error: 'Payment nahi mili' }, 404);
+          const last = await env.DB.prepare('SELECT MAX(id) m FROM payments WHERE booking_id=?').bind(pay.booking_id).first();
+          if (last.m !== pay.id) return J({ error: 'Sirf aakhri payment undo ho sakti hai' }, 400);
+          await env.DB.prepare('DELETE FROM payments WHERE id=?').bind(pay.id).run();
+          const t2 = await env.DB.prepare('SELECT MAX(valid_till) t FROM payments WHERE booking_id=?').bind(pay.booking_id).first();
+          await env.DB.prepare('UPDATE bookings SET paid_till=? WHERE id=?').bind((t2 && t2.t) || null, pay.booking_id).run();
+          return J({ ok: true });
+        }
         if (post && p === '/api/admin/free') await env.DB.prepare('DELETE FROM bookings WHERE id=?').bind(+b.id).run();
         if (post && p === '/api/admin/resolve') await env.DB.prepare("UPDATE complaints SET status='resolved' WHERE id=?").bind(+b.id).run();
         return J({ ok: true });
@@ -132,6 +213,10 @@ const I = {
   seat: IC('<path d="M5 11V7a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v4"/><path d="M3 11a2 2 0 0 1 2 2v3h14v-3a2 2 0 1 1 4 0v5H1v-5a2 2 0 0 1 2-2z" transform="translate(0 -1)"/><path d="M5 20v2M19 20v2"/>'),
   logout: IC('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
   alert: IC('<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>'),
+  wifi: IC('<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>'),
+  park: IC('<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/>'),
+  cctv: IC('<path d="M3 8l13-4 2 5-13 4z"/><path d="M16 4l2 5"/><path d="M10.5 12.2L12 16h4"/><path d="M16 16h4"/><path d="M20 16v4"/>'),
+  heart: IC('<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>'),
 };
 
 const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">';
@@ -277,11 +362,17 @@ section{padding:56px 0 0}
 .stp{display:grid;gap:14px;margin-top:26px}@media(min-width:760px){.stp{grid-template-columns:repeat(3,1fr)}}
 .sp1{position:relative}.sp1 .n{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#ffc94d,#fbb117);color:#0b2860;font-weight:800;display:grid;place-items:center;font-size:1.15rem;margin-bottom:14px;box-shadow:0 10px 20px -10px #fbb117}
 .sp1 h3{font-size:1.1rem;margin-bottom:4px}.sp1:hover{transform:translateY(-5px)}
-.fg{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:26px}@media(min-width:760px){.fg{grid-template-columns:repeat(4,1fr)}}
+.fg{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:26px}.fg>.ft:last-child{grid-column:1/-1}@media(min-width:760px){.fg{grid-template-columns:repeat(4,1fr)}}
 .ft{padding:18px 14px;text-align:center;border-radius:22px}.ft .ic{width:30px;height:30px;color:var(--ac);margin-bottom:8px}.ft b{display:block;font-size:.95rem}.ft span{font-size:.8rem;color:var(--mu)}.ft:hover{transform:translateY(-5px)}
 /* quick actions + absent */
 .qa{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}.qa .cd{padding:14px 6px;text-align:center;text-decoration:none;cursor:pointer;font:inherit;color:var(--tx);display:flex;flex-direction:column;align-items:center;gap:6px;border-radius:20px}
 .qa .cd b{font-size:.82rem}.qa .ic{width:24px;height:24px;color:var(--ac)}.qa .cd:hover{transform:translateY(-4px)}
+.of{margin-top:14px;padding:9px 12px;border-radius:12px;background:#fbb11722;border:1px dashed #fbb117;font-weight:700;font-size:.84rem}
+.pc.gl .of{background:#0b286014;border-color:#0b2860;font-size:.9rem}.pc.hi .of{background:#ffffff14;border-color:#ffd36a99;color:#ffe2a0}
+.ofb{display:flex;gap:10px;align-items:center;margin-top:16px;padding:12px 16px;border-radius:16px;background:linear-gradient(135deg,#ffe08a,#fbb117);color:#0b2860;font-weight:700;font-size:.92rem;box-shadow:0 14px 30px -16px #fbb117;max-width:560px}
+.seat.off{--c:#64748b;background:linear-gradient(160deg,#a3aed0,#64748b);opacity:.7;cursor:default;max-width:52px}.seat.off:hover{transform:none;filter:none}
+.offr{margin-top:14px;padding:16px 12px 14px;text-align:center}.offr .tp{font-size:.72rem;font-weight:800;letter-spacing:.14em;color:var(--mu);margin-bottom:8px}.offr p{font-size:.82rem;color:var(--mu);margin-top:14px;font-weight:600}
+.sheetof{margin-top:12px;padding:10px 12px;border-radius:12px;background:#fbb11722;border:1px dashed #fbb117;font-size:.85rem;font-weight:600}
 .ab{max-width:640px;margin-top:22px}.gr2{display:grid;gap:0 12px}@media(min-width:520px){.gr2{grid-template-columns:2fr 1fr}}
 /* contact */
 .ct{display:grid;gap:16px;margin-top:26px}@media(min-width:760px){.ct{grid-template-columns:1.1fr .9fr}}
@@ -295,8 +386,8 @@ footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:c
 @keyframes fin{from{opacity:0;transform:scale(.3)}}
 /* sheet */
 #ov{position:fixed;inset:0;background:#030a1e99;backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .35s;z-index:50}#ov.on{opacity:1;pointer-events:auto}
-#sh{position:fixed;left:0;right:0;bottom:0;max-width:520px;margin:auto;background:var(--cd);border-radius:28px 28px 0 0;padding:12px 22px 28px;transform:translateY(108%);transition:transform .5s var(--ease);z-index:60;max-height:92vh;overflow:auto;box-shadow:0 -30px 80px -30px #000a}
-#sh.on{transform:none}#sh:before{content:"";display:block;width:44px;height:5px;border-radius:9px;background:var(--bd);margin:0 auto 14px}
+#sh{position:fixed;left:0;right:0;bottom:0;max-width:520px;margin:auto;background:var(--cd);border-radius:28px 28px 0 0;padding:12px 22px 28px;transform:translateY(108%);visibility:hidden;transition:transform .5s var(--ease),visibility .5s;z-index:60;max-height:92vh;overflow:auto;box-shadow:0 -30px 80px -30px #000a}
+#sh.on{transform:none;visibility:visible}#sh:before{content:"";display:block;width:44px;height:5px;border-radius:9px;background:var(--bd);margin:0 auto 14px}
 @media(min-width:620px){#sh{bottom:auto;top:50%;border-radius:28px;transform:translateY(-40%) scale(.94);opacity:0;visibility:hidden;transition:transform .45s var(--ease),opacity .3s,visibility .3s}#sh.on{transform:translateY(-50%);opacity:1;visibility:visible}}
 #sh h2{font-size:1.4rem;font-weight:800}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.chips span.g{background:linear-gradient(135deg,#ffd36a,#fbb117);color:#0b2860;border-color:transparent}.chips span{display:inline-flex;gap:6px;align-items:center;background:var(--bg);border:1px solid var(--bd);padding:6px 12px;border-radius:99px;font-size:.82rem;font-weight:700}
@@ -323,20 +414,22 @@ footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:c
 </div></header>
 
 <main class="w" id="main">
-<div class="st rv"><div><b data-to="30">30</b><span>Seats</span></div><div><b>₹300</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
+<div class="st rv"><div><b>40</b><span>Total seats</span></div><div><b>₹300</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
 <div class="qa"><a class="cd rv" href="#absent">${I.clock}<b>Absent batayein</b></a><a class="cd rv" style="--rd:.08s" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
-<section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Map har 30 second me khud update hota hai.</p>
+<section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Main hall me seat 1 se 30 hain. Seat 31 se 40 alag Office Room me hain.</p>
 <div class="sg"><div class="cd rv"><div class="mu" style="font-weight:600;font-size:.9rem">Time slot</div>
 <div class="seg" id="seg"><i></i><button class="on" data-i="0">Subah<small>6 AM–12 PM</small></button><button data-i="1">Dopahar<small>12 PM–6 PM</small></button><button data-i="2">12 ghante<small>6 AM–6 PM</small></button><button data-i="3">24 ghante<small>din-raat</small></button></div>
 <div class="fc"><b id="cnt2">–</b><span class="mu">seats free hain</span></div>
 <div class="lg"><span><s style="background:var(--ok)"></s>Free<b id="nf">0</b></span><span><s style="background:var(--pt)"></s>Pending<b id="np">0</b></span><span><s style="background:var(--no)"></s>Occupied<b id="nb">0</b></span><span><s style="background:var(--pu)"></s>Aadha booked<b id="nh">0</b></span></div></div>
-<div class="cd hall rv" style="--rd:.1s"><div class="tp">LIBRARY HALL</div><div id="map" class="wv"><div class="sk"></div></div><div class="door">ENTRY</div></div></div></section>
+<div class="cd hall rv" style="--rd:.1s"><div class="tp">LIBRARY HALL</div><div id="map" class="wv"><div class="sk"></div></div><div class="door">ENTRY</div></div>
+<div class="cd offr rv" style="--rd:.15s"><div class="tp">OFFICE ROOM</div><div id="off"></div><p>Seat 31 se 40 office wale students ke liye hain. Inki booking website se nahi hoti.</p></div></div></section>
 
-<section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Koi hidden charge nahi. Jitna time, utni fees.</p>
-<div class="pg"><div class="cd pc rv"><h3>6 ghante</h3><p class="mu">Subah ya dopahar – jo suit kare</p><div class="pr">₹300 <small>/ 6 ghante</small></div><ul><li>Apni fixed seat</li><li>6 AM–12 PM ya 12 PM–6 PM</li><li>Shaant padhai ka mahaul</li></ul></div>
-<div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹600 <small>/ 12 ghante</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Absent batane ki suvidha</li></ul></div>
-<div class="cd pc gl rv" style="--rd:.2s"><span class="tag2">Best value</span><h3>24 ghante</h3><p class="mu">Din-raat, poora samay aapka</p><div class="pr">₹800 <small>/ 24 ghante</small></div><ul><li>Seat poore din-raat sirf aapki</li><li>Sabse kam rate (≈ ₹33 / ghanta)</li><li>Absent batane ki suvidha</li></ul></div></div></section>
+<section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Fees advance me aur 30 din ke liye hoti hai. Koi hidden charge nahi.</p>
+<div class="ofb">${I.sparkle}<span>New Join Offer: naye students ko pehle mahine 24 ghante sirf ₹${OFFER[7]}</span></div>
+<div class="pg"><div class="cd pc rv"><h3>6 ghante</h3><p class="mu">Subah ya dopahar – jo suit kare</p><div class="pr">₹${PRICE[1]} <small>/ mahina</small></div><ul><li>Apni fixed seat</li><li>6 AM–12 PM ya 12 PM–6 PM</li><li>WiFi aur shaant mahaul</li></ul></div>
+<div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹${PRICE[3]} <small>/ mahina</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Absent batane ki suvidha</li></ul></div>
+<div class="cd pc gl rv" style="--rd:.2s"><span class="tag2">Best value</span><h3>24 ghante</h3><p class="mu">Din-raat, poora samay aapka</p><div class="pr">₹${PRICE[7]} <small>/ mahina</small></div><ul><li>Seat poore din-raat sirf aapki</li><li>Sabse kam rate (≈ ₹33 / ghanta)</li><li>Absent batane ki suvidha</li></ul><div class="of">NEW JOIN OFFER: pehla mahina sirf ₹${OFFER[7]}</div></div></div></section>
 
 <section id="absent"><span class="ey rv">Absent</span><h2 class="sh2 rv">Aaj nahi aa rahe? Bata dijiye</h2><p class="sd rv">Ye option sirf <b>12 ghante</b> aur <b>24 ghante</b> wale students ke liye hai. Naam aur seat number likhiye, owner ko turant message chala jayega.</p>
 <div class="cd ab rv"><div class="gr2"><div><label for="an">Aapka naam</label><input id="an" placeholder="Booking wala naam" autocomplete="name" maxlength="60"></div><div><label for="as">Seat number</label><input id="as" placeholder="Jaise: 12" inputmode="numeric" maxlength="2"></div></div>
@@ -348,7 +441,8 @@ footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:c
 <div class="cd sp1 rv" style="--rd:.2s"><div class="n">3</div><h3>Owner confirm karenge</h3><p class="mu">Owner aapse contact karke seat confirm kar denge.</p></div></div></section>
 
 <section><span class="ey rv">Kyun Success Path</span><h2 class="sh2 rv">Padhai par poora dhyan</h2>
-<div class="fg"><div class="cd ft rv">${I.mute}<b>Shaant mahaul</b><span>Bina disturbance padhai</span></div><div class="cd ft rv" style="--rd:.08s">${I.wind}<b>AC / Pankha</b><span>Aaramdayak seating</span></div><div class="cd ft rv" style="--rd:.16s">${I.zap}<b>Light</b><span>Achhi roshni</span></div><div class="cd ft rv" style="--rd:.24s">${I.sparkle}<b>Saaf-safai</b><span>Saaf suthra hall</span></div></div></section>
+<div class="fg"><div class="cd ft rv">${I.mute}<b>Shaant mahaul</b><span>Bina disturbance padhai</span></div><div class="cd ft rv" style="--rd:.06s">${I.wind}<b>AC / Pankha</b><span>Aaramdayak seating</span></div><div class="cd ft rv" style="--rd:.12s">${I.zap}<b>Light</b><span>Achhi roshni</span></div><div class="cd ft rv" style="--rd:.18s">${I.sparkle}<b>Saaf-safai</b><span>Saaf suthra hall</span></div>
+<div class="cd ft rv" style="--rd:.06s">${I.wifi}<b>WiFi</b><span>Online padhai ke liye</span></div><div class="cd ft rv" style="--rd:.12s">${I.park}<b>Parking area</b><span>Gaadi ke liye jagah</span></div><div class="cd ft rv" style="--rd:.18s">${I.heart}<b>Accha environment</b><span>Padhne wala mahaul</span></div><div class="cd ft rv" style="--rd:.24s">${I.clock}<b>24 ghante option</b><span>Din-raat padhai</span></div><div class="cd ft rv" style="--rd:.3s">${I.cctv}<b>CCTV</b><span>Sab par nigrani, surakshit jagah</span></div></div></section>
 
 <section id="contact"><span class="ey rv">Sampark</span><h2 class="sh2 rv">Library se baat kijiye</h2>
 <div class="ct"><div class="cd rv"><div class="ln">${I.pin}<div><b>The Success Path Library</b><div class="mu">Kothi Chowk, Belsand, Sitamarhi</div></div></div>
@@ -362,7 +456,7 @@ footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:c
 <a class="fw" href="https://wa.me/${PHONE}" target="_blank" rel="noopener" aria-label="WhatsApp">${I.chat}</a>
 <div id="ov"></div><div id="sh" role="dialog" aria-modal="true"></div><div id="toasts"></div>
 <script>
-const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','12 ghante','24 ghante'],PR=[300,300,600,800],ROWS=5,COLS=6,AISLE=3,PHONE='${PHONE}';
+const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','12 ghante','24 ghante'],PR=[${PRICE[1]},${PRICE[2]},${PRICE[3]},${PRICE[7]}],OF=[${OFFER[1]},${OFFER[2]},${OFFER[3]},${OFFER[7]}],ROWS=5,COLS=6,AISLE=3,PHONE='${PHONE}';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let sel=0,bk=[];
 const tlabel=()=>sel==3?'24 ghante (din-raat)':sel==2?'12 ghante (6 AM – 6 PM)':SL[sel];
@@ -384,8 +478,8 @@ function cu(el,to){const from=+el.dataset.v||0;el.dataset.v=to;if(RM||from==to){
 /* seats */
 function ss(n,i){let r='free';bk.forEach(b=>{if(b.seat==n&&(b.slots>>i&1)){if(b.status=='confirmed')r='busy';else if(r=='free')r='pend'}});return r}
 function st(n){if(sel<2)return ss(n,sel);const a=ss(n,0),b=ss(n,1);if(a=='free'&&b=='free')return'free';if(a==b)return a;return'part'}
-function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for(let c=0;c<COLS;c++){n++;if(c==AISLE)h+='<i class="ai"></i>';h+='<button class="seat free" style="--d:'+((r+c)*55)+'ms" data-n="'+n+'" aria-label="Seat '+n+'"><span>'+n+'</span></button>'}h+='</div>'}$('#map').innerHTML=h}
-function draw(){const c={free:0,pend:0,busy:0,part:0};$$('.seat').forEach(el=>{const s=st(+el.dataset.n);el.className='seat '+s;c[s]++});
+function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for(let c=0;c<COLS;c++){n++;if(c==AISLE)h+='<i class="ai"></i>';h+='<button class="seat free" style="--d:'+((r+c)*55)+'ms" data-n="'+n+'" aria-label="Seat '+n+'"><span>'+n+'</span></button>'}h+='</div>'}$('#map').innerHTML=h;let o='';for(let r=0;r<2;r++){o+='<div class="row">';for(let c=0;c<5;c++){const n=31+r*5+c;o+='<button class="seat off" data-n="'+n+'" aria-label="Seat '+n+' office"><span>'+n+'</span></button>'}o+='</div>'}$('#off').innerHTML=o}
+function draw(){const c={free:0,pend:0,busy:0,part:0};$$('#map .seat').forEach(el=>{const s=st(+el.dataset.n);el.className='seat '+s;c[s]++});
 cu($('#cnt'),c.free);cu($('#cnt2'),c.free);$('#nf').textContent=c.free;$('#np').textContent=c.pend;$('#nb').textContent=c.busy;$('#nh').textContent=c.part;$('#hl').textContent='free seats · '+TN[sel]+' slot'}
 function wave(){const m=$('#map');m.classList.remove('wv');void m.offsetWidth;m.classList.add('wv')}
 function ps(i){sel=i;$$('#seg button').forEach((b,j)=>b.classList.toggle('on',j==i));$('#seg i').style.transform='translateX('+(i*100)+'%)';$('#seg').dataset.k=i;draw();wave()}
@@ -400,10 +494,10 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-cl]'))cl();if(e
 function bad(id){const el=$(id);el.classList.add('bad');el.focus();setTimeout(()=>el.classList.remove('bad'),500)}
 function conf(){if(RM)return;const c=['#fbb117','#0b2860','#16a34a','#7c6ff0','#fff'];for(let i=0;i<46;i++){const e=document.createElement('i');e.className='cf';e.style.cssText='left:'+(Math.random()*100)+'vw;background:'+c[i%5]+';animation-delay:'+(Math.random()*.5)+'s;animation-duration:'+(1.5+Math.random()*1.4)+'s;border-radius:'+(i%3?'2px':'50%');document.body.append(e);setTimeout(()=>e.remove(),3600)}}
 const OKSVG='<div class="ok"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/><path d="M19 33l9 9 17-19"/></svg></div>';
-function pk(n){const s=st(n);
+function pk(n){if(n>30)return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 14px">Seat 31 se 40 office wale students ke liye hain. Inki booking website se nahi hoti.</p><button class="btn blk" data-cl>Theek hai</button>');const s=st(n);
 if(s!='free'){const nm={free:'Free',pend:'Pending – owner approval baaki',busy:'Occupied',part:'Aadha booked'};const ls=SL.map((x,i)=>'<div class=it2><span>'+x+'</span><b class="'+ss(n,i)+'c">'+nm[ss(n,i)]+'</b></div>').join('');
 return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 12px">'+(s=='pend'?'Is time ke liye request pending hai. Owner approve karenge tab hi ye occupied hogi.':s=='busy'?'Ye seat is time ke liye occupied hai. Koi aur seat dekhiye.':'Is seat ke kuch time booked ya pending hain. Ek time chuniye ya koi aur seat dekhiye.')+'</p>'+ls+'<button class="btn blk" style="margin-top:16px" data-cl>Theek hai</button>')}
-op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span'+(sel==3?' class=g':'')+'>🕒 '+tlabel()+'</span><span'+(sel==3?' class=g':'')+'>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><label for=adr>Address</label><input id=adr placeholder="Gaon / mohalla, post, district" autocomplete=street-address maxlength=150><div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
+op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span'+(sel==3?' class=g':'')+'>🕒 '+tlabel()+'</span><span'+(sel==3?' class=g':'')+'>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><label for=adr>Address</label><input id=adr placeholder="Gaon / mohalla, post, district" autocomplete=street-address maxlength=150>'+(OF[sel]!=PR[sel]?'<div class=sheetof>New join offer: naye students ko pehla mahina sirf ₹'+OF[sel]+' (uske baad ₹'+PR[sel]+'/mahina). Fees advance me, 30 din ke liye.</div>':'<p class=mu style="font-size:.82rem;margin-top:12px">Fees advance me, 30 din ke liye.</p>')+'<div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
 async function post(u,d){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(d)});let j={};try{j=await r.json()}catch(e){}return[r.ok,j]}
 function busy(b,on){b.disabled=on;b.classList.toggle('ld',on)}
 document.addEventListener('click',async e=>{const b=e.target.closest('#sb');if(!b)return;const f=b.dataset.f;f=='c'?await cs(b):await bs(b)});
@@ -427,7 +521,7 @@ op(OKSVG+'<h2 style="text-align:center">Complaint bhej di gayi</h2><p class=mu s
 /* absent */
 $('#abtn').onclick=async function(){const b=this,nm=$('#an').value.trim(),sn=$('#as').value.trim();
 if(nm.length<2){$('#aer').textContent='Apna naam likhiye';return bad('#an')}
-if(!(+sn>=1&&+sn<=30)){$('#aer').textContent='Seat number 1 se 30 ke beech likhiye';return bad('#as')}
+if(!(+sn>=1&&+sn<=40)){$('#aer').textContent='Seat number 1 se 40 ke beech likhiye';return bad('#as')}
 $('#aer').textContent='';busy(b,1);
 try{const[ok,j]=await post('/api/absent',{name:nm,seat:+sn,day:+$('#ad').value});busy(b,0);
 if(!ok){$('#aer').textContent=j.error||'Kuch gadbad hui, dobara koshish kijiye';return}
@@ -461,61 +555,122 @@ body{background:var(--bg)}.w{max-width:760px}
 .tabs button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac);transform:translateY(-1px)}
 .tabs em{font-style:normal;background:var(--bg);color:var(--tx);border-radius:99px;font-size:.74rem;padding:1px 8px;min-width:22px;text-align:center}.tabs button.on em{background:#ffffff30;color:inherit}.tabs em.hot{background:var(--no);color:#fff}
 .pane{display:none}.pane.on{display:block;animation:up .45s var(--ease) both}
-.it{display:flex;gap:12px;align-items:center;padding:14px 0;border-top:1px solid var(--bd);animation:up .5s var(--ease) both;animation-delay:var(--d,0s)}.it:first-child{border:0}.it>div{flex:1;min-width:0}.it>.sb{flex:none}
+.it{display:flex;gap:12px;align-items:center;padding:14px 0;border-top:1px solid var(--bd);animation:up .5s var(--ease) both;animation-delay:var(--d,0s)}.it:first-child,.sh+.fr>.it{border-top:0}.it>div{flex:1;min-width:0}.it>.sb{flex:none}
 .sb{width:46px;height:46px;border-radius:14px;flex:none;background:linear-gradient(135deg,#ffc94d,#fbb117);color:#0b2860;display:grid;place-items:center;font-weight:800;font-size:1.05rem}
-.sb.c{background:linear-gradient(135deg,#34d57a,#16a34a);color:#fff}.sb.w2{background:linear-gradient(135deg,#f0577a,#be123c);color:#fff}
+.sb.c,.sb.ok{background:linear-gradient(135deg,#34d57a,#16a34a);color:#fff}.sb.w2,.sb.due{background:linear-gradient(135deg,#f0577a,#be123c);color:#fff}.sb.nr{background:linear-gradient(135deg,#a3aed0,#6b779d);color:#fff}
 .it .m{font-size:.84rem;color:var(--mu)}.it .m a{color:var(--ac);font-weight:600;text-decoration:none}
-.tag.gd{background:linear-gradient(135deg,#ffd36a,#fbb117);color:#0b2860}.tag.nv{background:#2c4fa8;color:#fff}
+.fs{font-weight:700}.fs.due{color:var(--no)}.fs.soon{color:#d97706}.fs.ok{color:var(--ok)}.fs.nr{color:var(--mu)}
 .tag{font-size:.7rem;font-weight:800;padding:2px 9px;border-radius:99px;background:var(--pt);color:#000;margin-left:6px;vertical-align:middle}
-.ac{display:flex;gap:6px;flex-direction:column}@media(min-width:520px){.ac{flex-direction:row}}
+.tag.gd{background:linear-gradient(135deg,#ffd36a,#fbb117);color:#0b2860}.tag.nv{background:#2c4fa8;color:#fff}.tag.nw{background:#16a34a;color:#fff}
+.ac .btn{white-space:nowrap}.ac{display:flex;gap:6px;flex-direction:column}@media(min-width:520px){.ac{flex-direction:row;flex-wrap:wrap;justify-content:flex-end;max-width:260px}}
 .em{text-align:center;padding:34px 10px;color:var(--mu)}.em b{display:block;font-size:2rem}
 .gr{display:grid;gap:0}@media(min-width:520px){.gr{grid-template-columns:1fr 1fr;gap:0 12px}}
 .rf{font-size:.76rem;color:var(--mu);text-align:center;margin:16px 0 40px}
+.sh{font-size:.8rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;margin:18px 0 0;display:flex;gap:8px;align-items:center}.sh:first-child{margin-top:0}
+.sh i{width:10px;height:10px;border-radius:50%}.sh em{font-style:normal;background:var(--bg);border-radius:99px;padding:1px 9px;font-size:.74rem}
+.sm{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}.sm div{background:var(--bg);border:1px solid var(--bd);border-radius:16px;padding:12px 6px;text-align:center}
+.sm b{display:block;font-size:1.15rem;font-weight:800;color:var(--ac);font-variant-numeric:tabular-nums}.sm span{font-size:.7rem;color:var(--mu);font-weight:700}
+.hist{margin:-4px 0 10px 58px;padding:10px 12px;background:var(--bg);border-radius:14px;font-size:.84rem}
+.hr{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--bd)}.hr:first-child{border:0}.hr span{color:var(--mu)}.hr b{flex:none}.hr .btn{margin-left:auto}
+.hint{font-size:.8rem;color:var(--mu);margin-top:6px}.pv{margin-top:12px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok);font-weight:700;font-size:.9rem}
+/* modal */
+#ov{position:fixed;inset:0;background:#030a1e99;backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .3s;z-index:50}#ov.on{opacity:1;pointer-events:auto}
+#md{position:fixed;left:0;right:0;bottom:0;max-width:480px;margin:auto;background:var(--cd);border-radius:26px 26px 0 0;padding:12px 20px 24px;transform:translateY(108%);visibility:hidden;transition:transform .45s var(--ease),visibility .45s;z-index:60;max-height:92vh;overflow:auto}
+#md.on{transform:none;visibility:visible}#md:before{content:"";display:block;width:44px;height:5px;border-radius:9px;background:var(--bd);margin:0 auto 14px}
+@media(min-width:620px){#md{bottom:auto;top:50%;border-radius:26px;transform:translateY(-40%) scale(.95);opacity:0;visibility:hidden;transition:transform .4s var(--ease),opacity .3s,visibility .3s}#md.on{transform:translateY(-50%);opacity:1;visibility:visible}}
+#md h2{font-size:1.25rem;font-weight:800}.mseg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.mseg button{padding:12px;border-radius:13px;border:1.5px solid var(--bd);background:var(--bg);font-weight:700;cursor:pointer;transition:.2s}.mseg button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 2px}.chips span{background:var(--bg);border:1px solid var(--bd);padding:5px 12px;border-radius:99px;font-size:.8rem;font-weight:700}
 </style></head><body>
 <div id="lg" class="w"><div class="lgc"><img src="/logo.png" alt="The Success Path Library" width="260" height="150"><div class="cd" style="text-align:left"><h2 style="font-size:1.3rem">Admin login</h2><p class="mu" style="font-size:.9rem">Apna admin token daaliye</p><label for="tk">Token</label><input id="tk" type="password" placeholder="Admin token" autocomplete="current-password"><div class="err" id="er"></div><button class="btn blk" id="go" style="margin-top:6px">Login</button></div></div></div>
 <div id="app" hidden>
 <div class="top"><div class="w"><img src="/logo-mark.png" alt=""><div><b>Admin</b><small>Success Path Library</small></div><div class="sp"></div><button class="ib" id="th" aria-label="Theme">${I.moon}</button><button class="ib" id="lo" aria-label="Logout">${I.logout}</button></div></div>
 <div class="w">
-<div class="stx"><div><b id="c1">0</b><span>Pending</span></div><div style="animation-delay:.08s"><b id="c2">0</b><span>Confirmed</span></div><div style="animation-delay:.16s"><b id="c3">0</b><span>Open complaints</span></div></div>
-<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="cf">Confirmed <em id="b2">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="ab">Absent <em id="b4">0</em></button><button data-p="nb">+ Naya booking</button></div>
-<div class="cd pane on" id="pd"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="ab"></div>
-<div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in customer ke liye – seat seedha confirmed hogi.</p>
-<div class="gr"><div><label for="s">Seat number (1-30)</label><input id="s" placeholder="Jaise: 7" inputmode="numeric"></div><div><label for="t">Time</label><select id="t"></select></div><div><label for="n">Naam</label><input id="n" placeholder="Customer ka naam"></div><div><label for="p">Mobile number</label><input id="p" placeholder="10 digit number" inputmode="tel"></div></div>
+<div class="stx"><div><b id="c1">0</b><span>Pending</span></div><div style="animation-delay:.08s"><b id="c2">0</b><span>Fees due</span></div><div style="animation-delay:.16s"><b id="c3">0</b><span>Open complaints</span></div></div>
+<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Confirmed <em id="b5">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="ab">Absent <em id="b4">0</em></button><button data-p="nb">+ Naya booking</button></div>
+<div class="cd pane on" id="pd"></div><div class="cd pane" id="fe"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="ab"></div>
+<div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in ke liye – seat seedha confirmed hogi. Seat 31 se 40 office wale ke liye hain.</p>
+<div class="gr"><div><label for="s">Seat number (1-40)</label><input id="s" placeholder="Jaise: 7" inputmode="numeric"></div><div><label for="t">Time</label><select id="t"></select></div><div><label for="n">Naam</label><input id="n" placeholder="Customer ka naam"></div><div><label for="p">Mobile number</label><input id="p" placeholder="10 digit number" inputmode="tel"></div></div>
 <label for="ad">Address (optional)</label><input id="ad" placeholder="Gaon / mohalla, post, district">
+<div class="gr"><div><label for="am">Fees mili (₹)</label><input id="am" type="number" inputmode="numeric" placeholder="Rupaye"></div><div><label for="md2">Kaise mili</label><select id="md2"><option value="cash">Cash</option><option value="upi">UPI</option><option value="">Abhi nahi mili</option></select></div></div><div class="hint" id="ah"></div>
 <div class="err" id="e2"></div><button class="btn blk" id="rs" style="margin-top:6px">Reserve karein</button></div>
 <div class="rf" id="rf"></div></div></div>
-<div id="toasts"></div>
+<div id="ov"></div><div id="md" role="dialog" aria-modal="true"></div><div id="toasts"></div>
 <script>
-const SL=${JSON.stringify(SL)},$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let tok=sessionStorage.getItem('tk')||'';
+const SL=${JSON.stringify(SL)},PR=${JSON.stringify(PRICE)},OF=${JSON.stringify(OFFER)},MASK=[1,2,3,7],PUBN=${PUBLIC},$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let tok=sessionStorage.getItem('tk')||'';
 const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const lb=m=>m==7?'24 ghante (din-raat)':m==3?'12 ghante (6 AM – 6 PM)':SL.filter((_,i)=>m>>i&1).join(', ');
 const ago=t=>{const m=Math.max(0,Math.round((Date.now()/1000-t)/60));return m<1?'abhi':m<60?m+' min pehle':m<1440?Math.round(m/60)+' ghante pehle':Math.round(m/1440)+' din pehle'};
+const addD=(i,n)=>new Date(Date.parse(i)+n*864e5).toISOString().slice(0,10),dmy=i=>i.slice(8,10)+'/'+i.slice(5,7),diff=(a,b)=>Math.round((Date.parse(a)-Date.parse(b))/864e5),rs=n=>'₹'+Number(n||0).toLocaleString('en-IN');
+const ptag=x=>(x.slots==7?'<span class="tag gd">24h</span>':x.slots==3?'<span class="tag nv">12h</span>':'')+(x.offer&&OF[x.slots]!=PR[x.slots]?'<span class="tag nw">New join</span>':'');
+let D={bookings:[],payments:[],complaints:[],absences:[],stats:[],today:new Date().toISOString().slice(0,10)},PM='cash',PX=null,OPEN={};
 $('#t').innerHTML=SL.concat(['12 ghante (6 AM – 6 PM)','24 ghante (din-raat)']).map((s,i)=>'<option value='+i+'>'+s+'</option>').join('');
+function hintA(){const m=MASK[+$('#t').value];$('#am').value=PR[m];$('#ah').textContent='Standard '+rs(PR[m])+(OF[m]!=PR[m]?' · New join offer (pehla mahina) '+rs(OF[m]):'')+'. Jo mile wahi likhiye.'}
+$('#t').onchange=hintA;hintA();
 function toast(m,bad){const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.textContent=m;$('#toasts').append(t);setTimeout(()=>{t.classList.add('out');setTimeout(()=>t.remove(),400)},2800)}
 document.addEventListener('pointerdown',e=>{const b=e.target.closest('.btn');if(!b)return;const r=b.getBoundingClientRect(),s=Math.max(r.width,r.height)*2,x=document.createElement('span');x.className='rp';x.style.cssText='width:'+s+'px;height:'+s+'px;left:'+(e.clientX-r.left-s/2)+'px;top:'+(e.clientY-r.top-s/2)+'px';b.append(x);setTimeout(()=>x.remove(),600)});
 $('#th').onclick=()=>{const d=document.documentElement,n=d.dataset.t=='dark'?'light':'dark';d.dataset.t=n;try{localStorage.t=n}catch(e){}};
 async function api(u,d){try{const r=await fetch('/api/admin/'+u,{method:d?'POST':'GET',headers:{'x-admin-token':tok,'content-type':'application/json'},body:d?JSON.stringify(d):undefined});let j={};try{j=await r.json()}catch(e){}return[r.ok,j]}catch(e){return[false,{error:'Internet check kijiye'}]}}
 async function login(){const b=$('#go');tok=$('#tk').value||tok;b.disabled=1;b.classList.add('ld');const[ok,j]=await api('data');b.disabled=0;b.classList.remove('ld');
 if(!ok){$('#er').textContent=j.error||'Login nahi hua';tok='';sessionStorage.removeItem('tk');return}
-sessionStorage.setItem('tk',tok);$('#lg').hidden=1;$('#app').hidden=0;ren(j);setInterval(()=>{if(!document.hidden)rf(true)},20000)}
+sessionStorage.setItem('tk',tok);$('#lg').hidden=1;$('#app').hidden=0;ren(j);setInterval(()=>{if(!document.hidden&&!$('#md').classList.contains('on'))rf(true)},20000)}
 async function rf(q){const[ok,j]=await api('data');if(ok){ren(j);if(!q)toast('Refresh ho gaya')}}
 $('#go').onclick=login;$('#tk').onkeydown=e=>{if(e.key=='Enter')login()};
 $('#lo').onclick=()=>{sessionStorage.removeItem('tk');location.reload()};
 $('#tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;$$('#tabs button').forEach(x=>x.classList.toggle('on',x==b));$$('.pane').forEach(p=>p.classList.toggle('on',p.id==b.dataset.p))};
-function ren(j){const ab=j.absences||[],b=j.bookings,pn=b.filter(x=>x.status=='pending'),cf=b.filter(x=>x.status=='confirmed'),op=j.complaints.filter(c=>c.status=='open');
-const row=(x,a,i,c)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+(x.slots==7?'<span class="tag gd">24h</span>':x.slots==3?'<span class="tag nv">12h</span>':'')+'<div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+'</div>'+(x.address?'<div class=m>📍 '+E(x.address)+'</div>':'')+'<div class=m><a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a> · <a target=_blank rel=noopener href="https://wa.me/91'+E(x.phone)+'">WhatsApp</a></div></div><div class=ac>'+a+'</div></div>';
-const td=new Date(Date.now()+19800000).toISOString().slice(0,10),empty=(i,t)=>'<div class=em><b>'+i+'</b>'+t+'</div>';
-$('#pd').innerHTML=pn.map((x,i)=>row(x,'<button class="btn sm" data-a=confirm data-id='+x.id+'>Confirm</button><button class="btn g sm" data-a=free data-q="Request reject karein?" data-id='+x.id+'>Reject</button>',i,'')).join('')||empty('🎉','Koi pending request nahi');
-$('#cf').innerHTML=cf.map((x,i)=>row(x,'<button class="btn g sm" data-a=free data-q="Seat free karein?" data-id='+x.id+'>Seat free karein</button>',i,'c')).join('')||empty('🪑','Abhi koi confirmed booking nahi');
+/* fees status */
+function fs(x){const T=D.today;if(!x.paid_till)return{c:'nr',t:'Fees record nahi daala',s:2};const d=diff(x.paid_till,T);
+if(d<0)return{c:'due',t:(-d)+' din late · '+dmy(x.paid_till)+' ko khatam hui',s:0};if(d==0)return{c:'soon',t:'Aaj last din',s:1};if(d<=3)return{c:'soon',t:d+' din me khatam · '+dmy(x.paid_till),s:1};return{c:'ok',t:d+' din baaki · '+dmy(x.paid_till)+' tak',s:3}}
+function wa(x,f){const n=x.name,m=f.c=='due'?'Namaste '+n+', aapki Success Path Library ki fees '+dmy(x.paid_till)+' ko khatam ho chuki hai. Kripya jaldi renew kar lein. Dhanyawad.':f.c=='nr'?'Namaste '+n+', Success Path Library ki fees jama karni baaki hai. Kripya fees jama kar dein. Dhanyawad.':'Namaste '+n+', aapki Success Path Library ki fees '+dmy(x.paid_till)+' ko khatam ho rahi hai. Kripya renew kar lein. Dhanyawad.';return'https://wa.me/91'+x.phone+'?text='+encodeURIComponent(m)}
+const hist=id=>{const l=D.payments.filter(p=>p.booking_id==id);return l.map((p,i)=>'<div class=hr><span>'+dmy(p.paid_on)+'</span><b>'+rs(p.amount)+'</b><span>'+(p.mode=='upi'?'UPI':'Cash')+'</span><span>'+dmy(p.valid_from)+' se '+dmy(p.valid_till)+'</span>'+(i==0?'<button class="btn g sm" data-a=undopay data-q="Ye payment undo karein?" data-id='+p.id+'>Undo</button>':'')+'</div>').join('')||'<span class=mu>Abhi tak koi payment nahi</span>'};
+function ren(j){D=j;const b=j.bookings,T=j.today,ab=j.absences||[],pn=b.filter(x=>x.status=='pending'),cf=b.filter(x=>x.status=='confirmed'),op=j.complaints.filter(c=>c.status=='open');
+const empty=(i,t)=>'<div class=em><b>'+i+'</b>'+t+'</div>';
+const row=(x,a,i,c,extra)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+'</div>'+(extra||'')+(x.address?'<div class=m>📍 '+E(x.address)+'</div>':'')+'<div class=m><a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a> · <a target=_blank rel=noopener href="https://wa.me/91'+E(x.phone)+'">WhatsApp</a></div></div><div class=ac>'+a+'</div></div>';
+/* pending */
+$('#pd').innerHTML=pn.map((x,i)=>row(x,'<button class="btn sm" data-pay='+x.id+' data-k=confirm>Confirm</button><button class="btn g sm" data-a=free data-q="Request reject karein?" data-id='+x.id+'>Reject</button>',i,'','<div class="m fs ok">Fees: '+rs((x.offer?OF:PR)[x.slots])+(x.offer&&OF[x.slots]!=PR[x.slots]?' (New join offer)':'')+'</div>')).join('')||empty('🎉','Koi pending request nahi');
+/* confirmed */
+$('#cf').innerHTML=cf.map((x,i)=>{const f=fs(x);return row(x,'<button class="btn g sm" data-a=free data-q="Seat free karein?" data-id='+x.id+'>Seat free karein</button>',i,'c','<div class="m fs '+f.c+'">'+(x.seat>PUBN?'Office seat':f.t)+'</div>')}).join('')||empty('🪑','Abhi koi confirmed booking nahi');
+/* fees */
+const fr=cf.filter(x=>x.seat<=PUBN).map(x=>({x,f:fs(x)})).sort((a,c)=>a.f.s-c.f.s||(a.x.paid_till||'').localeCompare(c.x.paid_till||'')||a.x.seat-c.x.seat);
+const G=[['due','Due ho gayi','var(--no)'],['soon','Jaldi due','#f59e0b'],['nr','Fees record nahi','#6b779d'],['ok','Sab theek','var(--ok)']];
+const sv=m=>(j.stats.find(s=>s.mode==m)||{}).s||0,tot=sv('cash')+sv('upi'),cnt=j.stats.reduce((a,s)=>a+s.c,0);
+let h='<div class=sm><div><b>'+rs(tot)+'</b><span>Is mahine ('+cnt+')</span></div><div><b>'+rs(sv('cash'))+'</b><span>Cash</span></div><div><b>'+rs(sv('upi'))+'</b><span>UPI</span></div></div>';
+G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div class=sh><i style="background:'+g[2]+'"></i>'+g[1]+' <em>'+l.length+'</em></div>'+l.map(({x,f},i)=>'<div class=fr><div class=it style="--d:'+Math.min(i,8)*.04+'s"><div class="sb '+f.c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class="m fs '+f.c+'">'+f.t+'</div><div class=m>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></div></div><div class=ac><button class="btn sm" data-pay='+x.id+' data-k=pay>Fees mili</button>'+(f.c!='ok'?'<a class="btn g sm" target=_blank rel=noopener href="'+wa(x,f)+'">Reminder</a>':'')+'<button class="btn g sm" data-h='+x.id+'>History</button></div></div><div class=hist id=h'+x.id+(OPEN[x.id]?'':' hidden')+'>'+hist(x.id)+'</div></div>').join('')});
+$('#fe').innerHTML=h+(fr.length?'':empty('💰','Abhi koi confirmed student nahi'));
+/* complaints + absent */
 $('#cp').innerHTML=j.complaints.map((c,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+(c.seat||'!')+'</div><div><b>'+E(c.category)+'</b>'+(c.status=='open'?'<span class=tag>open</span>':'')+'<div>'+E(c.message)+'</div><div class=m>'+E(c.name)+' · <a href="tel:'+E(c.phone)+'">'+E(c.phone)+'</a> · '+ago(c.created_at)+'</div></div>'+(c.status=='open'?'<button class="btn sm" data-a=resolve data-id='+c.id+'>Resolved</button>':'')+'</div>').join('')||empty('✨','Koi complaint nahi');
-$('#ab').innerHTML=ab.map((x,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+x.seat+'</div><div><b>'+E(x.name)+'</b><span class="tag">'+(x.date==td?'Aaj':x.date.slice(8)+'/'+x.date.slice(5,7))+'</span><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+' bataya</div></div></div>').join('')||empty('✅','Koi absent nahi');$('#b4').textContent=ab.length;
-$('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=$('#b2').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;
-$('#b1').classList.toggle('hot',pn.length>0);$('#b3').classList.toggle('hot',op.length>0);$('#rf').textContent='Last update: '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})+' · har 20 sec me auto refresh'}
-document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b)return;if(b.dataset.q&&!confirm(b.dataset.q))return;b.disabled=1;b.classList.add('ld');
+$('#ab').innerHTML=ab.map((x,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+x.seat+'</div><div><b>'+E(x.name)+'</b><span class="tag">'+(x.date==T?'Aaj':dmy(x.date))+'</span><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+' bataya</div></div></div>').join('')||empty('✅','Koi absent nahi');
+const due=fr.filter(r=>r.f.c=='due').length,warn=fr.filter(r=>r.f.c!='ok').length;
+$('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=due;$('#b2').textContent=warn;$('#b5').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;$('#b4').textContent=ab.length;
+$('#b1').classList.toggle('hot',pn.length>0);$('#b2').classList.toggle('hot',due>0);$('#b3').classList.toggle('hot',op.length>0);
+$('#rf').textContent='Last update: '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})+' · har 20 sec me auto refresh'}
+/* pay modal */
+function mo(h){$('#md').innerHTML=h;$('#ov').classList.add('on');$('#md').classList.add('on');document.body.classList.add('lock')}
+function mc(){$('#ov').classList.remove('on');$('#md').classList.remove('on');document.body.classList.remove('lock')}
+$('#ov').onclick=mc;addEventListener('keydown',e=>{if(e.key=='Escape')mc()});
+function pvw(){const x=D.bookings.find(b=>b.id==PX.id),on=$('#pd2').value||D.today,t=x.paid_till,s=t&&t>=on?addD(t,1):on;$('#pv').textContent='Fees '+dmy(s)+' se '+dmy(addD(s,29))+' tak chalegi (30 din)'}
+function openPay(id,k){const x=D.bookings.find(b=>b.id==id);if(!x)return;const first=!x.paid_till,off=first&&x.offer&&OF[x.slots]!=PR[x.slots],a=(off?OF:PR)[x.slots]||300;PX={id,k};PM='cash';
+mo('<h2>'+(k=='confirm'?'Confirm + fees':'Fees mili')+'</h2><div class=chips><span>Seat '+x.seat+'</span><span>'+E(x.name)+'</span><span>'+lb(x.slots)+'</span></div>'+
+'<label for=pa>Kitne rupaye mile (₹)</label><input id=pa type=number inputmode=numeric value='+a+' min=1>'+(off?'<div class=hint>New join offer laga hai (pehla mahina). Standard fees '+rs(PR[x.slots])+'.</div>':'')+
+'<label>Kaise mile</label><div class=mseg><button class=on data-m=cash>Cash</button><button data-m=upi>UPI</button></div>'+
+'<label for=pd2>Kis din mile</label><input id=pd2 type=date value='+D.today+' max='+D.today+'><div class=pv id=pv></div><div class=err id=pe></div>'+
+'<button class="btn blk" id=psv style="margin-top:6px">Fees mili – Save</button>'+(k=='confirm'?'<button class="btn g blk" id=pskip style="margin-top:10px">Bina fees ke confirm karein</button>':'')+'<button class="btn g blk" data-x style="margin-top:10px">Cancel</button>');pvw()}
+document.addEventListener('input',e=>{if(e.target.id=='pd2')pvw()});
+document.addEventListener('click',async e=>{const t=e.target;
+if(t.closest('[data-x]'))return mc();
+const m=t.closest('[data-m]');if(m){PM=m.dataset.m;$$('.mseg button').forEach(b=>b.classList.toggle('on',b==m));return}
+const pb=t.closest('[data-pay]');if(pb)return openPay(+pb.dataset.pay,pb.dataset.k||'pay');
+const hb=t.closest('[data-h]');if(hb){const id=hb.dataset.h,el=$('#h'+id);el.hidden=!el.hidden;OPEN[id]=!el.hidden;return}
+const sv=t.closest('#psv'),sk=t.closest('#pskip');
+if(sv||sk){const btn=sv||sk,a=Math.round(+$('#pa').value);if(sv&&!(a>0)){$('#pe').textContent='Rupaye likhiye';return}
+btn.disabled=1;btn.classList.add('ld');const body={id:PX.id};if(sv){body.amount=a;body.mode=PM;body.paid_on=$('#pd2').value||D.today}
+const[ok,j]=await api(PX.k=='confirm'?'confirm':'pay',body);if(!ok){$('#pe').textContent=j.error||'Error';btn.disabled=0;btn.classList.remove('ld');return}
+mc();toast(sv?rs(a)+' mile · '+dmy(j.till)+' tak':'Seat confirm ho gayi ✓');rf(true);return}
+const b=t.closest('[data-a]');if(!b)return;if(b.dataset.q&&!confirm(b.dataset.q))return;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api(b.dataset.a,{id:+b.dataset.id});if(!ok){toast(j.error||'Error',1);b.disabled=0;b.classList.remove('ld');return}
-toast({confirm:'Seat confirm ho gayi ✓',free:'Seat free ho gayi',resolve:'Complaint resolved ✓'}[b.dataset.a]||'Done');rf(true)});
-$('#rs').onclick=async()=>{const b=$('#rs'),v=+$('#t').value;b.disabled=1;b.classList.add('ld');
-const[ok,j]=await api('book',{seat:$('#s').value,plan:v==3?'24h':v==2?'12h':'6h',slot:v,name:$('#n').value,phone:$('#p').value,address:$('#ad').value});b.disabled=0;b.classList.remove('ld');
-if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p','ad'].forEach(i=>$('#'+i).value='');toast('Seat reserve ho gayi ✓');rf(true)};
+toast({free:'Seat free ho gayi',resolve:'Complaint resolved ✓',undopay:'Payment undo ho gayi'}[b.dataset.a]||'Done');rf(true)});
+$('#rs').onclick=async()=>{const b=$('#rs'),v=+$('#t').value,md=$('#md2').value;b.disabled=1;b.classList.add('ld');
+const[ok,j]=await api('book',{seat:$('#s').value,plan:v==3?'24h':v==2?'12h':'6h',slot:v,name:$('#n').value,phone:$('#p').value,address:$('#ad').value,amount:md?$('#am').value:0,mode:md});b.disabled=0;b.classList.remove('ld');
+if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p','ad'].forEach(i=>$('#'+i).value='');hintA();toast('Seat reserve ho gayi ✓');rf(true)};
 if(tok)login();
 </script></body></html>`;
