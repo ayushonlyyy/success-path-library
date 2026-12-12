@@ -320,8 +320,8 @@ const I = {
   heart: IC('<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>'),
 };
 
-const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;1,9..144,700&display=swap" rel="stylesheet">';
-const HEAD = '<meta name="theme-color" content="#2b1b4d"><link rel="icon" type="image/png" href="/favicon.png"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">' + FONT;
+const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">';
+const HEAD = '<meta name="theme-color" content="#0b2860"><link rel="icon" type="image/png" href="/favicon.png"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">' + FONT;
 
 const CSS = `
 :root{--bg:#f3f6fc;--cd:#fff;--tx:#0e1938;--mu:#5a6590;--ac:#0b2860;--ac2:#fff;--gold:#fbb117;--bd:#e1e7f5;--ok:#16a34a;--pt:#f59e0b;--no:#e11d48;--pu:#7c6ff0;--sh:0 18px 40px -22px rgba(11,40,96,.35);--ease:cubic-bezier(.2,.9,.3,1)}
@@ -592,45 +592,6 @@ input,select,textarea{font-size:16px}
 .sh2{background:linear-gradient(90deg,var(--tx),color-mix(in srgb,var(--tx) 70%,var(--ac)));-webkit-background-clip:text;background-clip:text}
 .hc{box-shadow:0 30px 70px -30px #000a}
 @media(max-width:759px){.av{gap:10px}.avn i{font-size:1.6rem}.own{margin-top:14px}}
-
-/* ===== NEW THEME v3: Paper + Plum + Coral ===== */
-:root{--bg:#faf5ee;--cd:#fffdf9;--tx:#241838;--mu:#6b6280;--ac:#2b1b4d;--ac2:#fff;--gold:#ff7a45;--bd:#eadfd0;--sh:0 20px 44px -26px rgba(43,27,77,.45)}
-[data-t=dark]{--bg:#120b22;--cd:#1b1232;--tx:#f5efff;--mu:#a99fc4;--ac:#ff9a6b;--ac2:#241838;--bd:#2d2148;--sh:0 20px 44px -26px #000}
-body{font-family:'Plus Jakarta Sans',system-ui,sans-serif;background:var(--bg);background-image:radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--tx) 7%,transparent) 1px,transparent 0);background-size:26px 26px}
-h1,h2,.pc .pr,.fc b,.st b{font-family:'Fraunces',Georgia,serif;letter-spacing:-.025em}
-.cd{border-radius:22px;background:var(--cd);background-image:none}
-.cd:hover{border-color:var(--gold)}
-.btn{border-radius:99px;background:var(--ac);color:var(--ac2);box-shadow:0 12px 24px -12px var(--ac)}
-.btn.gold{background:linear-gradient(135deg,#ff9a6b,#ff6a3a);color:#fff;box-shadow:0 14px 28px -12px #ff6a3acc}
-.btn.navy{background:var(--ac);color:var(--ac2)}
-.btn.g{border-radius:99px}
-.sh2{-webkit-text-fill-color:currentColor;background:none;color:var(--tx);font-weight:700}
-.ey{color:var(--gold)!important;background:color-mix(in srgb,var(--gold) 14%,transparent);padding:5px 12px;border-radius:99px;letter-spacing:.1em}
-#nv{background:color-mix(in srgb,var(--bg) 78%,transparent)}
-.hero{background:radial-gradient(900px 400px at 85% -10%,#ff7a4555,transparent 60%),radial-gradient(700px 400px at -10% 110%,#7c4dff55,transparent 60%),linear-gradient(165deg,#3a2468 0%,#2b1b4d 50%,#1a0f33 100%);border-radius:0 0 56px 56px}
-.hero:before{background:#ff7a45;opacity:.22}.hero:after{background:#7c4dff;opacity:.35}
-.hero h1{font-weight:700}.hero h1 em{font-style:italic;background:linear-gradient(90deg,#ffb48a,#ff7a45);-webkit-background-clip:text;background-clip:text}
-.hero p.lead{color:#e4daf7}
-.hc{border-radius:34px;background:linear-gradient(160deg,#ffffff26,#ffffff0d);border-color:#ffffff30}
-.best,.own span{background:linear-gradient(135deg,#ffb48a,#ff7a45);color:#2b1b4d;box-shadow:0 10px 24px -10px #ff7a45}
-.st div{border-radius:22px;border-bottom:3px solid var(--gold)}.st b{color:var(--ac)}
-.seg i{background:var(--ac)}#seg[data-k='3'] i{background:linear-gradient(135deg,#ffb48a,#ff7a45)}#seg[data-k='3'] button.on{color:#fff}
-.fc b{color:var(--ac)}.hall{background:linear-gradient(180deg,color-mix(in srgb,var(--gold) 7%,transparent),transparent);border-color:color-mix(in srgb,var(--gold) 35%,var(--bd))}
-.pc.hi{background:linear-gradient(160deg,#3a2468,#241440);border-color:#5b3ea6}.pc.hi li:before{color:#ffb48a}
-.pc.gl{background:linear-gradient(150deg,#ffd2b8 0%,#ff9a6b 55%,#ff7a45 100%);color:#2b1038;border-color:#ff9a6b;box-shadow:0 26px 54px -24px #ff7a45}.pc.gl li:before{color:#2b1b4d}.pc.gl .tag2{background:#2b1b4d;color:#ffb48a}
-.pc .tag2{background:#ff7a45;color:#fff}
-.pc.gl .of{background:#2b1b4d18;border-color:#2b1b4d}
-.ofb{background:linear-gradient(135deg,#ffd2b8,#ff9a6b);color:#2b1038;box-shadow:0 14px 30px -16px #ff7a45;border-radius:99px}
-.of,.sheetof{background:#ff7a4520;border-color:#ff7a45}
-.sp1 .n{background:linear-gradient(135deg,#ffb48a,#ff7a45);color:#fff;border-radius:50%;box-shadow:0 10px 20px -10px #ff7a45}
-.ft{border-radius:24px}.ft .ic{color:var(--gold);background:color-mix(in srgb,var(--gold) 14%,transparent);padding:9px;width:48px;height:48px;border-radius:16px}
-.avc{border-top:3px solid var(--gold)}
-.bar{background:color-mix(in srgb,var(--ok) 30%,var(--bd))}
-footer{background:linear-gradient(180deg,#2b1b4d,#1a0f33);color:#e4daf7;border-radius:44px 44px 0 0}footer a{color:#ffb48a}
-.toast{background:#2b1b4d}
-.bn{border-radius:24px}.bn .on{background:var(--ac)!important;color:var(--ac2)!important}
-.chips span.g{background:linear-gradient(135deg,#ffb48a,#ff7a45);color:#fff}
-.fw{background:#16a34a}
 </style></head><body>
 <div id="sp" aria-label="Loading"><div class="sp-in"><div class="sp-w"><div class="sp-c"><img src="/logo.png" alt="The Success Path Library" width="900" height="521"></div></div>
 <div class="sp-t">Success ki raah, yahin se ✦</div><div class="sp-b"><i></i></div></div></div>
