@@ -238,7 +238,7 @@ section{padding:56px 0 0}
 .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}.acts .btn{flex:1;min-width:130px}
 footer{margin-top:64px;background:#061640;color:#cfd9f5;padding:44px 0 90px;text-align:center;border-radius:36px 36px 0 0}
 footer img{width:min(260px,70%);background:#fff;border-radius:22px;padding:12px 14px 6px}
-footer p{font-size:.88rem;margin-top:10px}footer a{color:#ffd36a;text-decoration:none}
+footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:center;gap:8px;margin-top:18px;padding:10px 20px;border-radius:14px;border:1.5px solid #ffffff40;color:#fff!important;font-weight:700;font-size:.9rem;transition:background .25s,transform .25s var(--ease),border-color .25s}.adm:hover{background:#ffffff1a;border-color:#ffd36a;transform:translateY(-2px)}footer a{color:#ffd36a;text-decoration:none}
 .fw{position:fixed;right:16px;bottom:16px;z-index:15;width:56px;height:56px;border-radius:50%;background:#16a34a;color:#fff;display:grid;place-items:center;box-shadow:0 14px 30px -10px #16a34a;text-decoration:none;transition:transform .3s var(--ease);animation:fin .6s 2.4s both}
 .fw .ic{width:26px;height:26px}.fw:hover{transform:scale(1.1) rotate(-6deg)}.fw:before{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid #16a34a;animation:ring 2.2s infinite}
 @keyframes fin{from{opacity:0;transform:scale(.3)}}
@@ -300,7 +300,7 @@ footer p{font-size:.88rem;margin-top:10px}footer a{color:#ffd36a;text-decoration
 <div class="cd rv" style="--rd:.1s"><h3>Koi problem hai?</h3><p class="mu" style="margin-top:6px">AC, light, shor ya safai – batayiye, hum jaldi dekhenge.</p><div class="acts"><button class="btn g" id="cbtn">${I.alert} Complaint likhein</button><a class="btn g" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=The+Success+Path+Library+Kothi+Chowk+Belsand+Sitamarhi">${I.pin} Map kholein</a></div></div></div></section>
 </main>
 
-<footer><div class="w"><img src="/logo.png" alt="The Success Path Library" width="260" height="150" loading="lazy"><p>Kothi Chowk, Belsand, Sitamarhi<br><a href="tel:+919031723800">+91 90317 23800</a></p><p style="opacity:.6">© 2026 The Success Path Library. All rights reserved.</p></div></footer>
+<footer><div class="w"><img src="/logo.png" alt="The Success Path Library" width="260" height="150" loading="lazy"><p>Kothi Chowk, Belsand, Sitamarhi<br><a href="tel:+919031723800">+91 90317 23800</a></p><a class="adm" href="/admin">${I.logout} Admin</a><p style="opacity:.6">© 2026 The Success Path Library. All rights reserved.</p></div></footer>
 
 <a class="fw" href="https://wa.me/${PHONE}" target="_blank" rel="noopener" aria-label="WhatsApp">${I.chat}</a>
 <div id="ov"></div><div id="sh" role="dialog" aria-modal="true"></div><div id="toasts"></div>
