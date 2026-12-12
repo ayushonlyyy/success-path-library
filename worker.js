@@ -3,11 +3,29 @@
 // Bindings: DB (D1). Secrets: ADMIN_TOKEN, TG_TOKEN, TG_CHAT_ID
 const SL = ['6 AM – 12 PM', '12 PM – 6 PM'];
 const TOTAL = 30, PHONE = '919031723800';
+const MAP = 'https://maps.app.goo.gl/vttMbw7NjjYGMciZ8?g_st=ac';
 const ACTIVE = "(status='confirmed' OR (status='pending' AND created_at>unixepoch()-86400))";
 const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 const H = (s) => new Response(s, { headers: { 'content-type': 'text/html;charset=utf-8' } });
 const ph = (v) => String(v || '').replace(/\D/g, '').slice(-10);
-const label = (m) => (m === 3 ? 'Full day (24 hrs)' : SL.filter((_, i) => (m >> i) & 1).join(', '));
+// slots mask: 1 = subah (6h), 2 = dopahar (6h), 3 = 12 ghante (dono), 7 = 24 ghante (din-raat)
+const label = (m) => (m === 7 ? '24 ghante (din-raat)' : m === 3 ? '12 ghante (6 AM – 6 PM)' : SL.filter((_, i) => (m >> i) & 1).join(', '));
+const price = (m) => (m === 7 ? 800 : m === 3 ? 600 : 300);
+const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ ]/g, ' ').replace(/\s+/g, ' ').trim();
+const same = (a, b) => { a = norm(a); b = norm(b); if (!a || !b) return false; if (a === b) return true; const s = a.length < b.length ? a : b, l = s === a ? b : a; return s.length >= 3 && l.includes(s); };
+const istDate = (off) => new Date(Date.now() + 19800000 + off * 864e5).toISOString().slice(0, 10);
+const dlabel = (iso, off) => (off ? 'Kal' : 'Aaj') + ' (' + iso.slice(8, 10) + '/' + iso.slice(5, 7) + ')';
+
+// Purane database ko khud update kar deta hai (address column + absences table). Manual migration ki zarurat nahi.
+let ready = null;
+function ensure(env) {
+  if (!ready) ready = (async () => {
+    try { await env.DB.prepare('ALTER TABLE bookings ADD COLUMN address TEXT').run(); }
+    catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; }
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS absences(id INTEGER PRIMARY KEY AUTOINCREMENT,seat INTEGER NOT NULL,name TEXT,slots INTEGER,date TEXT NOT NULL,created_at INTEGER DEFAULT (unixepoch()))').run();
+  })().catch((e) => { ready = null; throw e; });
+  return ready;
+}
 
 async function tg(env, text) {
   if (!env.TG_TOKEN || !env.TG_CHAT_ID) return;
@@ -18,20 +36,44 @@ async function tg(env, text) {
 }
 
 async function book(b, env, ctx, admin) {
-  const seat = +b.seat, slot = +b.slot, full = b.plan === '24h';
-  const name = String(b.name || '').trim().slice(0, 60), phone = ph(b.phone);
+  const plan = b.plan === '24h' ? '24h' : b.plan === '12h' ? '12h' : '6h';
+  const seat = +b.seat, slot = +b.slot;
+  const name = String(b.name || '').trim().slice(0, 60), phone = ph(b.phone), address = String(b.address || '').trim().slice(0, 150);
   if (!(seat >= 1 && seat <= TOTAL)) return J({ error: 'Seat number galat hai' }, 400);
-  if (!full && !(slot >= 0 && slot <= 1)) return J({ error: 'Time slot chuniye' }, 400);
+  if (plan === '6h' && !(slot >= 0 && slot <= 1)) return J({ error: 'Time slot chuniye' }, 400);
   if (name.length < 2) return J({ error: 'Naam likhiye' }, 400);
   if (!/^[6-9]\d{9}$/.test(phone)) return J({ error: 'Sahi 10 digit number likhiye' }, 400);
-  const m = full ? 3 : 1 << slot;
+  if (!admin && address.length < 5) return J({ error: 'Poora address likhiye (gaon / mohalla)' }, 400);
+  const m = plan === '24h' ? 7 : plan === '12h' ? 3 : 1 << slot;
   const hit = await env.DB.prepare('SELECT 1 FROM bookings WHERE seat=? AND (slots&?)!=0 AND ' + ACTIVE).bind(seat, m).first();
   if (hit) return J({ error: 'Ye seat is time pe pehle se booked hai' }, 409);
-  await env.DB.prepare('INSERT INTO bookings(seat,slots,name,phone,status) VALUES(?,?,?,?,?)')
-    .bind(seat, m, name, phone, admin ? 'confirmed' : 'pending').run();
-  if (!admin) ctx.waitUntil(tg(env, '🪑 Naya seat request\nSeat ' + seat + ' · ' + label(m) + ' · ₹' + (full ? 600 : 300) +
-    '\nNaam: ' + name + '\nPhone: ' + phone + '\n\nAdmin portal me confirm kijiye.'));
+  await env.DB.prepare('INSERT INTO bookings(seat,slots,name,phone,status,address) VALUES(?,?,?,?,?,?)')
+    .bind(seat, m, name, phone, admin ? 'confirmed' : 'pending', address).run();
+  if (!admin) ctx.waitUntil(tg(env, '🪑 Naya seat request\nSeat ' + seat + ' · ' + label(m) + ' · ₹' + price(m) +
+    '\nNaam: ' + name + '\nPhone: ' + phone + '\nAddress: ' + address + '\n\nAdmin portal me confirm kijiye.'));
   return J({ ok: true });
+}
+
+// Absent: sirf confirmed 12 ghante / 24 ghante wale students. Naam + seat number match hona chahiye.
+async function absent(b, env, ctx) {
+  const seat = +b.seat, off = +b.day === 1 ? 1 : 0, name = String(b.name || '').trim().slice(0, 60);
+  if (!(seat >= 1 && seat <= TOTAL)) return J({ error: 'Seat number galat hai' }, 400);
+  if (name.length < 2) return J({ error: 'Apna naam likhiye' }, 400);
+  const rows = (await env.DB.prepare("SELECT name,slots FROM bookings WHERE seat=? AND status='confirmed'").bind(seat).all()).results;
+  if (!rows.length) {
+    const pn = await env.DB.prepare("SELECT 1 FROM bookings WHERE seat=? AND status='pending' AND created_at>unixepoch()-86400").bind(seat).first();
+    return J({ error: pn ? 'Is seat ki booking abhi confirm nahi hui. Owner se baat kijiye.' : 'Is seat par koi booking nahi mili. Seat number check kijiye.' }, 404);
+  }
+  const el = rows.filter((r) => (r.slots & 3) === 3);
+  if (!el.length) return J({ error: 'Absent option sirf 12 ghante aur 24 ghante wale students ke liye hai.' }, 403);
+  const hit = el.find((r) => same(r.name, name));
+  if (!hit) return J({ error: 'Seat number aur naam match nahi hua. Booking me jo naam diya tha wahi likhiye.' }, 404);
+  const date = istDate(off);
+  const dup = await env.DB.prepare('SELECT 1 FROM absences WHERE seat=? AND date=?').bind(seat, date).first();
+  if (dup) return J({ error: 'Is seat ka absent ' + dlabel(date, off) + ' ke liye pehle se mark hai' }, 409);
+  await env.DB.prepare('INSERT INTO absences(seat,name,slots,date) VALUES(?,?,?,?)').bind(seat, hit.name, hit.slots, date).run();
+  ctx.waitUntil(tg(env, '🚫 Seat ' + seat + ' absent hai\nNaam: ' + hit.name + '\nTiming: ' + label(hit.slots) + '\nDin: ' + dlabel(date, off)));
+  return J({ ok: true, seat, date: dlabel(date, off) });
 }
 
 export default {
@@ -40,8 +82,10 @@ export default {
     if (p === '/') return H(HOME.replace(/__O__/g, new URL(req.url).origin));
     if (p === '/admin') return H(ADMIN);
     try {
+      if (p.startsWith('/api/')) await ensure(env);
       if (p === '/api/seats') return J((await env.DB.prepare('SELECT seat,slots,status FROM bookings WHERE ' + ACTIVE).all()).results);
       if (post && p === '/api/book') return book(await req.json(), env, ctx, false);
+      if (post && p === '/api/absent') return absent(await req.json(), env, ctx);
       if (post && p === '/api/complaint') {
         const b = await req.json(), msg = String(b.message || '').trim().slice(0, 500), name = String(b.name || '').trim().slice(0, 60);
         if (msg.length < 5 || name.length < 2) return J({ error: 'Naam aur complaint likhiye' }, 400);
@@ -57,6 +101,7 @@ export default {
         if (p === '/api/admin/data') return J({
           bookings: (await env.DB.prepare('SELECT * FROM bookings WHERE ' + ACTIVE + ' ORDER BY seat').all()).results,
           complaints: (await env.DB.prepare("SELECT * FROM complaints ORDER BY (status='open') DESC, id DESC LIMIT 50").all()).results,
+          absences: (await env.DB.prepare('SELECT * FROM absences WHERE date>=? ORDER BY date, id DESC LIMIT 60').bind(istDate(0)).all()).results,
         });
         const b = post ? await req.json() : {};
         if (post && p === '/api/admin/book') return book(b, env, ctx, true);
@@ -69,7 +114,6 @@ export default {
     return new Response('Not found', { status: 404 });
   },
 };
-
 
 // ---------- UI (shared styles, icons, pages) ----------
 const IC = (p) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
@@ -198,10 +242,11 @@ section{padding:56px 0 0}
 .sg{display:grid;gap:22px;margin-top:26px}
 @media(min-width:860px){.sg{grid-template-columns:340px 1fr;align-items:start}}
 /* segmented */
-.seg{position:relative;display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg);border:1.5px solid var(--bd);border-radius:16px;padding:4px;margin-top:12px}
-.seg i{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);border-radius:12px;background:var(--ac);transition:transform .45s var(--ease);box-shadow:0 8px 18px -8px var(--ac)}
-.seg button{position:relative;z-index:1;background:none;border:0;padding:10px 4px;cursor:pointer;font-weight:700;font-size:.9rem;line-height:1.2;border-radius:12px;color:var(--mu);transition:color .3s}
-.seg button small{display:block;font-weight:500;font-size:.68rem;opacity:.85}.seg button.on{color:var(--ac2)}
+.seg{position:relative;display:grid;grid-template-columns:repeat(4,1fr);background:var(--bg);border:1.5px solid var(--bd);border-radius:16px;padding:4px;margin-top:12px}
+.seg i{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/4);border-radius:12px;background:var(--ac);transition:transform .45s var(--ease),background .4s;box-shadow:0 8px 18px -8px var(--ac)}
+.seg button{position:relative;z-index:1;background:none;border:0;padding:10px 2px;cursor:pointer;font-weight:700;font-size:.8rem;line-height:1.2;border-radius:12px;color:var(--mu);transition:color .3s}
+.seg button small{display:block;font-weight:500;font-size:.62rem;opacity:.85;white-space:nowrap}.seg button.on{color:var(--ac2)}
+#seg[data-k='3'] i{background:linear-gradient(135deg,#ffd36a,#fbb117 60%,#f59e0b);box-shadow:0 8px 18px -8px #fbb117}#seg[data-k='3'] button.on{color:#0b2860}
 .fc{display:flex;align-items:baseline;gap:8px;margin-top:20px}.fc b{font-size:3.4rem;line-height:1;font-weight:800;color:var(--ac);font-variant-numeric:tabular-nums}
 .lg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px;font-size:.84rem;color:var(--mu);font-weight:600}
 .lg span{display:flex;align-items:center;gap:8px}.lg s{width:12px;height:12px;border-radius:4px;flex:none}.lg b{margin-left:auto;color:var(--tx)}
@@ -219,11 +264,13 @@ section{padding:56px 0 0}
 .door{width:90px;margin:12px auto 0;text-align:center;font-size:.7rem;font-weight:800;letter-spacing:.12em;color:var(--mu);border-top:3px solid var(--bd);padding-top:6px}
 .sk{height:300px;border-radius:20px;background:linear-gradient(90deg,var(--bd),var(--bg),var(--bd));background-size:200% 100%;animation:sk 1.2s infinite}@keyframes sk{to{background-position:-200% 0}}
 /* pricing */
-.pg{display:grid;gap:16px;margin-top:26px}@media(min-width:700px){.pg{grid-template-columns:1fr 1fr}}
+.pg{display:grid;gap:16px;margin-top:26px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
 .pc{position:relative;overflow:hidden}.pc:hover{transform:translateY(-6px)}
 .pc.hi{background:linear-gradient(160deg,#143786,#0b2860);color:#fff;border-color:#2c4fa8}
 .pc .pr{font-size:3rem;font-weight:800;line-height:1;margin:14px 0 4px;letter-spacing:-.03em}.pc .pr small{font-size:1rem;font-weight:600;opacity:.7}
 .pc ul{list-style:none;padding:0;margin-top:16px;display:grid;gap:9px;font-size:.93rem}.pc li{display:flex;gap:9px;align-items:center}.pc li:before{content:"✓";color:#16a34a;font-weight:800}.pc.hi li:before{color:#ffd36a}
+.pc.gl{background:linear-gradient(150deg,#ffe08a 0%,#fbb117 55%,#f59e0b 100%);color:#0b2860;border-color:#f5b52e;box-shadow:0 24px 50px -24px #fbb117}.pc.gl li:before{color:#0b2860}.pc.gl .tag2{background:#0b2860;color:#ffd36a}
+.pc.gl:after{content:"";position:absolute;top:0;bottom:0;width:35%;left:-60%;background:linear-gradient(100deg,transparent,#ffffff77,transparent);transform:skewX(-18deg);animation:shine 3.8s 1s ease-in-out infinite}
 .pc .tag2{position:absolute;top:18px;right:18px;background:#fbb117;color:#0b2860;font-size:.72rem;font-weight:800;padding:4px 10px;border-radius:99px}
 .pc .mu{color:inherit;opacity:.72}
 /* steps + features */
@@ -232,6 +279,10 @@ section{padding:56px 0 0}
 .sp1 h3{font-size:1.1rem;margin-bottom:4px}.sp1:hover{transform:translateY(-5px)}
 .fg{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:26px}@media(min-width:760px){.fg{grid-template-columns:repeat(4,1fr)}}
 .ft{padding:18px 14px;text-align:center;border-radius:22px}.ft .ic{width:30px;height:30px;color:var(--ac);margin-bottom:8px}.ft b{display:block;font-size:.95rem}.ft span{font-size:.8rem;color:var(--mu)}.ft:hover{transform:translateY(-5px)}
+/* quick actions + absent */
+.qa{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}.qa .cd{padding:14px 6px;text-align:center;text-decoration:none;cursor:pointer;font:inherit;color:var(--tx);display:flex;flex-direction:column;align-items:center;gap:6px;border-radius:20px}
+.qa .cd b{font-size:.82rem}.qa .ic{width:24px;height:24px;color:var(--ac)}.qa .cd:hover{transform:translateY(-4px)}
+.ab{max-width:640px;margin-top:22px}.gr2{display:grid;gap:0 12px}@media(min-width:520px){.gr2{grid-template-columns:2fr 1fr}}
 /* contact */
 .ct{display:grid;gap:16px;margin-top:26px}@media(min-width:760px){.ct{grid-template-columns:1.1fr .9fr}}
 .ln{display:flex;gap:12px;align-items:flex-start;margin-top:14px}.ln .ic{margin-top:4px;color:var(--ac)}
@@ -248,7 +299,7 @@ footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:c
 #sh.on{transform:none}#sh:before{content:"";display:block;width:44px;height:5px;border-radius:9px;background:var(--bd);margin:0 auto 14px}
 @media(min-width:620px){#sh{bottom:auto;top:50%;border-radius:28px;transform:translateY(-40%) scale(.94);opacity:0;visibility:hidden;transition:transform .45s var(--ease),opacity .3s,visibility .3s}#sh.on{transform:translateY(-50%);opacity:1;visibility:visible}}
 #sh h2{font-size:1.4rem;font-weight:800}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.chips span{display:inline-flex;gap:6px;align-items:center;background:var(--bg);border:1px solid var(--bd);padding:6px 12px;border-radius:99px;font-size:.82rem;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.chips span.g{background:linear-gradient(135deg,#ffd36a,#fbb117);color:#0b2860;border-color:transparent}.chips span{display:inline-flex;gap:6px;align-items:center;background:var(--bg);border:1px solid var(--bd);padding:6px 12px;border-radius:99px;font-size:.82rem;font-weight:700}
 .it2{display:flex;justify-content:space-between;padding:11px 0;border-top:1px solid var(--bd);font-size:.92rem}.freec{color:var(--ok)}.pendc{color:var(--pt)}.busyc{color:var(--no)}.partc{color:var(--pu)}
 .ok{text-align:center;padding:8px 0}.ok svg{width:86px;height:86px}
 .ok circle{stroke:#16a34a;stroke-width:4;fill:none;stroke-dasharray:176;stroke-dashoffset:176;animation:dr .7s .1s forwards}
@@ -272,18 +323,24 @@ footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:c
 </div></header>
 
 <main class="w" id="main">
-<div class="st rv"><div><b data-to="30">30</b><span>Seats</span></div><div><b>₹300</b><span>6 ghante se</span></div><div><b>24×7</b><span>Poora din option</span></div></div>
+<div class="st rv"><div><b data-to="30">30</b><span>Seats</span></div><div><b>₹300</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
+<div class="qa"><a class="cd rv" href="#absent">${I.clock}<b>Absent batayein</b></a><a class="cd rv" style="--rd:.08s" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
 <section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Map har 30 second me khud update hota hai.</p>
 <div class="sg"><div class="cd rv"><div class="mu" style="font-weight:600;font-size:.9rem">Time slot</div>
-<div class="seg" id="seg"><i></i><button class="on" data-i="0">Subah<small>6 AM–12 PM</small></button><button data-i="1">Dopahar<small>12 PM–6 PM</small></button><button data-i="2">Poora din<small>24 ghante</small></button></div>
+<div class="seg" id="seg"><i></i><button class="on" data-i="0">Subah<small>6 AM–12 PM</small></button><button data-i="1">Dopahar<small>12 PM–6 PM</small></button><button data-i="2">12 ghante<small>6 AM–6 PM</small></button><button data-i="3">24 ghante<small>din-raat</small></button></div>
 <div class="fc"><b id="cnt2">–</b><span class="mu">seats free hain</span></div>
 <div class="lg"><span><s style="background:var(--ok)"></s>Free<b id="nf">0</b></span><span><s style="background:var(--pt)"></s>Pending<b id="np">0</b></span><span><s style="background:var(--no)"></s>Occupied<b id="nb">0</b></span><span><s style="background:var(--pu)"></s>Aadha booked<b id="nh">0</b></span></div></div>
 <div class="cd hall rv" style="--rd:.1s"><div class="tp">LIBRARY HALL</div><div id="map" class="wv"><div class="sk"></div></div><div class="door">ENTRY</div></div></div></section>
 
 <section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Koi hidden charge nahi. Jitna time, utni fees.</p>
-<div class="pg"><div class="cd pc rv"><h3>Half-day slot</h3><p class="mu">Subah ya dopahar – jo aapko suit kare</p><div class="pr">₹300 <small>/ 6 ghante</small></div><ul><li>Apni fixed seat</li><li>6 AM–12 PM ya 12 PM–6 PM</li><li>Shaant padhai ka mahaul</li></ul></div>
-<div class="cd pc hi rv" style="--rd:.12s"><span class="tag2">Poora din</span><h3>Full day</h3><p class="mu">Subah se agli subah tak</p><div class="pr">₹600 <small>/ 24 ghante</small></div><ul><li>Dono slot ek saath</li><li>Seat sirf aapki</li><li>Serious aspirants ke liye</li></ul></div></div></section>
+<div class="pg"><div class="cd pc rv"><h3>6 ghante</h3><p class="mu">Subah ya dopahar – jo suit kare</p><div class="pr">₹300 <small>/ 6 ghante</small></div><ul><li>Apni fixed seat</li><li>6 AM–12 PM ya 12 PM–6 PM</li><li>Shaant padhai ka mahaul</li></ul></div>
+<div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹600 <small>/ 12 ghante</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Absent batane ki suvidha</li></ul></div>
+<div class="cd pc gl rv" style="--rd:.2s"><span class="tag2">Best value</span><h3>24 ghante</h3><p class="mu">Din-raat, poora samay aapka</p><div class="pr">₹800 <small>/ 24 ghante</small></div><ul><li>Seat poore din-raat sirf aapki</li><li>Sabse kam rate (≈ ₹33 / ghanta)</li><li>Absent batane ki suvidha</li></ul></div></div></section>
+
+<section id="absent"><span class="ey rv">Absent</span><h2 class="sh2 rv">Aaj nahi aa rahe? Bata dijiye</h2><p class="sd rv">Ye option sirf <b>12 ghante</b> aur <b>24 ghante</b> wale students ke liye hai. Naam aur seat number likhiye, owner ko turant message chala jayega.</p>
+<div class="cd ab rv"><div class="gr2"><div><label for="an">Aapka naam</label><input id="an" placeholder="Booking wala naam" autocomplete="name" maxlength="60"></div><div><label for="as">Seat number</label><input id="as" placeholder="Jaise: 12" inputmode="numeric" maxlength="2"></div></div>
+<label for="ad">Kis din absent hain?</label><select id="ad"><option value="0">Aaj</option><option value="1">Kal</option></select><div class="err" id="aer"></div><button class="btn blk" id="abtn" style="margin-top:6px">${I.clock} Absent mark karein</button></div></section>
 
 <section id="how"><span class="ey rv">Kaise kaam karta hai</span><h2 class="sh2 rv">3 step me seat pakki</h2>
 <div class="stp"><div class="cd sp1 rv"><div class="n">1</div><h3>Seat chuniye</h3><p class="mu">Time slot select karke map se koi bhi hari seat dabaiye.</p></div>
@@ -296,19 +353,19 @@ footer p{font-size:.88rem;margin-top:10px}.adm{display:inline-flex;align-items:c
 <section id="contact"><span class="ey rv">Sampark</span><h2 class="sh2 rv">Library se baat kijiye</h2>
 <div class="ct"><div class="cd rv"><div class="ln">${I.pin}<div><b>The Success Path Library</b><div class="mu">Kothi Chowk, Belsand, Sitamarhi</div></div></div>
 <div class="ln">${I.phone}<div><b>+91 90317 23800</b><div class="mu">Call ya WhatsApp kijiye</div></div></div>
-<div class="acts"><a class="btn" href="tel:+919031723800">${I.phone} Call karein</a><a class="btn wa" href="https://wa.me/${PHONE}" target="_blank" rel="noopener">${I.chat} WhatsApp</a></div></div>
-<div class="cd rv" style="--rd:.1s"><h3>Koi problem hai?</h3><p class="mu" style="margin-top:6px">AC, light, shor ya safai – batayiye, hum jaldi dekhenge.</p><div class="acts"><button class="btn g" id="cbtn">${I.alert} Complaint likhein</button><a class="btn g" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=The+Success+Path+Library+Kothi+Chowk+Belsand+Sitamarhi">${I.pin} Map kholein</a></div></div></div></section>
+<div class="acts"><a class="btn" href="tel:+919031723800">${I.phone} Call karein</a><a class="btn wa" href="https://wa.me/${PHONE}" target="_blank" rel="noopener">${I.chat} WhatsApp</a><a class="btn g" href="${MAP}" target="_blank" rel="noopener">${I.pin} Location dekhein</a></div></div>
+<div class="cd rv" style="--rd:.1s"><h3>Koi problem hai?</h3><p class="mu" style="margin-top:6px">AC, light, shor ya safai – batayiye, hum jaldi dekhenge.</p><div class="acts"><button class="btn g cmb">${I.alert} Complaint likhein</button></div></div></div></section>
 </main>
 
-<footer><div class="w"><img src="/logo.png" alt="The Success Path Library" width="260" height="150" loading="lazy"><p>Kothi Chowk, Belsand, Sitamarhi<br><a href="tel:+919031723800">+91 90317 23800</a></p><a class="adm" href="/admin">${I.logout} Admin</a><p style="opacity:.6">© 2026 The Success Path Library. All rights reserved.</p></div></footer>
+<footer><div class="w"><img src="/logo.png" alt="The Success Path Library" width="260" height="150" loading="lazy"><p>Kothi Chowk, Belsand, Sitamarhi<br><a href="tel:+919031723800">+91 90317 23800</a><br><a href="${MAP}" target="_blank" rel="noopener">📍 Location dekhein</a></p><a class="adm" href="/admin">${I.logout} Admin</a><p style="opacity:.6">© 2026 The Success Path Library. All rights reserved.</p></div></footer>
 
 <a class="fw" href="https://wa.me/${PHONE}" target="_blank" rel="noopener" aria-label="WhatsApp">${I.chat}</a>
 <div id="ov"></div><div id="sh" role="dialog" aria-modal="true"></div><div id="toasts"></div>
 <script>
-const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','Poora din'],PR=[300,300,600],ROWS=5,COLS=6,AISLE=3,PHONE='${PHONE}';
+const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','12 ghante','24 ghante'],PR=[300,300,600,800],ROWS=5,COLS=6,AISLE=3,PHONE='${PHONE}';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let sel=0,bk=[];
-const tlabel=()=>sel==2?'Poora din (24 ghante)':SL[sel];
+const tlabel=()=>sel==3?'24 ghante (din-raat)':sel==2?'12 ghante (6 AM – 6 PM)':SL[sel];
 /* theme */
 $('#tg').onclick=()=>{const d=document.documentElement,n=d.dataset.t=='dark'?'light':'dark';d.dataset.t=n;try{localStorage.t=n}catch(e){}};
 /* nav scroll */
@@ -331,7 +388,7 @@ function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for
 function draw(){const c={free:0,pend:0,busy:0,part:0};$$('.seat').forEach(el=>{const s=st(+el.dataset.n);el.className='seat '+s;c[s]++});
 cu($('#cnt'),c.free);cu($('#cnt2'),c.free);$('#nf').textContent=c.free;$('#np').textContent=c.pend;$('#nb').textContent=c.busy;$('#nh').textContent=c.part;$('#hl').textContent='free seats · '+TN[sel]+' slot'}
 function wave(){const m=$('#map');m.classList.remove('wv');void m.offsetWidth;m.classList.add('wv')}
-function ps(i){sel=i;$$('#seg button').forEach((b,j)=>b.classList.toggle('on',j==i));$('#seg i').style.transform='translateX('+(i*100)+'%)';draw();wave()}
+function ps(i){sel=i;$$('#seg button').forEach((b,j)=>b.classList.toggle('on',j==i));$('#seg i').style.transform='translateX('+(i*100)+'%)';$('#seg').dataset.k=i;draw();wave()}
 $('#seg').onclick=e=>{const b=e.target.closest('button');if(b)ps(+b.dataset.i)};
 async function load(){try{const r=await fetch('/api/seats');if(r.ok)bk=await r.json()}catch(e){}draw()}
 /* sheet */
@@ -339,22 +396,23 @@ let lastF=null;
 function op(h){lastF=document.activeElement;$('#sh').innerHTML=h;$('#ov').classList.add('on');$('#sh').classList.add('on');document.body.classList.add('lock');setTimeout(()=>{const i=$('#sh input');if(i&&innerWidth>620)i.focus()},350)}
 function cl(){$('#ov').classList.remove('on');$('#sh').classList.remove('on');document.body.classList.remove('lock');if(lastF&&lastF.focus)lastF.focus()}
 $('#ov').onclick=cl;addEventListener('keydown',e=>{if(e.key=='Escape')cl()});
-document.addEventListener('click',e=>{if(e.target.closest('[data-cl]'))cl();if(e.target.closest('#cbtn'))cm();const s=e.target.closest('.seat');if(s)pk(+s.dataset.n)});
+document.addEventListener('click',e=>{if(e.target.closest('[data-cl]'))cl();if(e.target.closest('.cmb'))cm();const s=e.target.closest('.seat');if(s)pk(+s.dataset.n)});
 function bad(id){const el=$(id);el.classList.add('bad');el.focus();setTimeout(()=>el.classList.remove('bad'),500)}
 function conf(){if(RM)return;const c=['#fbb117','#0b2860','#16a34a','#7c6ff0','#fff'];for(let i=0;i<46;i++){const e=document.createElement('i');e.className='cf';e.style.cssText='left:'+(Math.random()*100)+'vw;background:'+c[i%5]+';animation-delay:'+(Math.random()*.5)+'s;animation-duration:'+(1.5+Math.random()*1.4)+'s;border-radius:'+(i%3?'2px':'50%');document.body.append(e);setTimeout(()=>e.remove(),3600)}}
 const OKSVG='<div class="ok"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/><path d="M19 33l9 9 17-19"/></svg></div>';
 function pk(n){const s=st(n);
 if(s!='free'){const nm={free:'Free',pend:'Pending – owner approval baaki',busy:'Occupied',part:'Aadha booked'};const ls=SL.map((x,i)=>'<div class=it2><span>'+x+'</span><b class="'+ss(n,i)+'c">'+nm[ss(n,i)]+'</b></div>').join('');
 return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 12px">'+(s=='pend'?'Is time ke liye request pending hai. Owner approve karenge tab hi ye occupied hogi.':s=='busy'?'Ye seat is time ke liye occupied hai. Koi aur seat dekhiye.':'Is seat ke kuch time booked ya pending hain. Ek time chuniye ya koi aur seat dekhiye.')+'</p>'+ls+'<button class="btn blk" style="margin-top:16px" data-cl>Theek hai</button>')}
-op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span>🕒 '+tlabel()+'</span><span>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
+op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span'+(sel==3?' class=g':'')+'>🕒 '+tlabel()+'</span><span'+(sel==3?' class=g':'')+'>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><label for=adr>Address</label><input id=adr placeholder="Gaon / mohalla, post, district" autocomplete=street-address maxlength=150><div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
 async function post(u,d){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(d)});let j={};try{j=await r.json()}catch(e){}return[r.ok,j]}
 function busy(b,on){b.disabled=on;b.classList.toggle('ld',on)}
 document.addEventListener('click',async e=>{const b=e.target.closest('#sb');if(!b)return;const f=b.dataset.f;f=='c'?await cs(b):await bs(b)});
 async function bs(b){const n=+b.dataset.n,nm=$('#nm').value.trim(),p=$('#pn').value.replace(/\\D/g,'').slice(-10);
 if(nm.length<2){$('#er').textContent='Apna naam likhiye';return bad('#nm')}
 if(!/^[6-9]\\d{9}$/.test(p)){$('#er').textContent='Sahi 10 digit mobile number likhiye';return bad('#pn')}
+const ad=$('#adr').value.trim();if(ad.length<5){$('#er').textContent='Poora address likhiye (gaon / mohalla)';return bad('#adr')}
 $('#er').textContent='';busy(b,1);
-try{const[ok,j]=await post('/api/book',{seat:n,plan:sel==2?'24h':'6h',slot:sel,name:nm,phone:p});
+try{const[ok,j]=await post('/api/book',{seat:n,plan:sel==3?'24h':sel==2?'12h':'6h',slot:sel,name:nm,phone:p,address:ad});
 if(!ok){$('#er').textContent=j.error||'Kuch gadbad hui, dobara koshish kijiye';busy(b,0);if(/booked/.test(j.error||''))load();return}
 const msg=encodeURIComponent('Namaste, maine Seat '+n+' ('+tlabel()+') ke liye request bheji hai. Naam: '+nm);
 op(OKSVG+'<h2 style="text-align:center">Request mil gayi!</h2><p class=mu style="margin:8px 0 18px;text-align:center">Seat '+n+' ab <b>Pending</b> hai. Owner confirm karenge tab ye booked hogi, aur wo aapse contact karenge.</p><a class="btn wa blk" target=_blank rel=noopener href="https://wa.me/'+PHONE+'?text='+msg+'">WhatsApp par bataiye</a><button class="btn g blk" style="margin-top:10px" data-cl>Theek hai</button>');
@@ -366,6 +424,16 @@ $('#er').textContent='';busy(b,1);
 try{const[ok,j]=await post('/api/complaint',{name:nm,phone:$('#pn').value,seat:$('#sn').value,category:$('#ct').value,message:$('#ms').value});
 if(!ok){$('#er').textContent=j.error||'Kuch gadbad hui';busy(b,0);return}
 op(OKSVG+'<h2 style="text-align:center">Complaint bhej di gayi</h2><p class=mu style="margin:8px 0 18px;text-align:center">Owner jald dekhenge. Shukriya!</p><button class="btn blk" data-cl>Theek hai</button>')}catch(x){$('#er').textContent='Internet check kijiye aur dobara koshish kijiye';busy(b,0)}}
+/* absent */
+$('#abtn').onclick=async function(){const b=this,nm=$('#an').value.trim(),sn=$('#as').value.trim();
+if(nm.length<2){$('#aer').textContent='Apna naam likhiye';return bad('#an')}
+if(!(+sn>=1&&+sn<=30)){$('#aer').textContent='Seat number 1 se 30 ke beech likhiye';return bad('#as')}
+$('#aer').textContent='';busy(b,1);
+try{const[ok,j]=await post('/api/absent',{name:nm,seat:+sn,day:+$('#ad').value});busy(b,0);
+if(!ok){$('#aer').textContent=j.error||'Kuch gadbad hui, dobara koshish kijiye';return}
+$('#an').value='';$('#as').value='';
+op(OKSVG+'<h2 style="text-align:center">Absent mark ho gaya</h2><p class=mu style="margin:8px 0 18px;text-align:center">Seat '+j.seat+' · '+j.date+'. Owner ko message chala gaya.</p><button class="btn blk" data-cl>Theek hai</button>')}
+catch(x){busy(b,0);$('#aer').textContent='Internet check kijiye aur dobara koshish kijiye'}};
 /* splash + init */
 const t0=Date.now();let gone=0;
 function hideSp(){if(gone)return;gone=1;const s=$('#sp');s.classList.add('out');setTimeout(()=>s.remove(),1000)}
@@ -393,10 +461,11 @@ body{background:var(--bg)}.w{max-width:760px}
 .tabs button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac);transform:translateY(-1px)}
 .tabs em{font-style:normal;background:var(--bg);color:var(--tx);border-radius:99px;font-size:.74rem;padding:1px 8px;min-width:22px;text-align:center}.tabs button.on em{background:#ffffff30;color:inherit}.tabs em.hot{background:var(--no);color:#fff}
 .pane{display:none}.pane.on{display:block;animation:up .45s var(--ease) both}
-.it{display:flex;gap:12px;align-items:center;padding:14px 0;border-top:1px solid var(--bd);animation:up .5s var(--ease) both;animation-delay:var(--d,0s)}.it:first-child{border:0}.it>div{flex:1;min-width:0}
+.it{display:flex;gap:12px;align-items:center;padding:14px 0;border-top:1px solid var(--bd);animation:up .5s var(--ease) both;animation-delay:var(--d,0s)}.it:first-child{border:0}.it>div{flex:1;min-width:0}.it>.sb{flex:none}
 .sb{width:46px;height:46px;border-radius:14px;flex:none;background:linear-gradient(135deg,#ffc94d,#fbb117);color:#0b2860;display:grid;place-items:center;font-weight:800;font-size:1.05rem}
 .sb.c{background:linear-gradient(135deg,#34d57a,#16a34a);color:#fff}.sb.w2{background:linear-gradient(135deg,#f0577a,#be123c);color:#fff}
 .it .m{font-size:.84rem;color:var(--mu)}.it .m a{color:var(--ac);font-weight:600;text-decoration:none}
+.tag.gd{background:linear-gradient(135deg,#ffd36a,#fbb117);color:#0b2860}.tag.nv{background:#2c4fa8;color:#fff}
 .tag{font-size:.7rem;font-weight:800;padding:2px 9px;border-radius:99px;background:var(--pt);color:#000;margin-left:6px;vertical-align:middle}
 .ac{display:flex;gap:6px;flex-direction:column}@media(min-width:520px){.ac{flex-direction:row}}
 .em{text-align:center;padding:34px 10px;color:var(--mu)}.em b{display:block;font-size:2rem}
@@ -405,22 +474,23 @@ body{background:var(--bg)}.w{max-width:760px}
 </style></head><body>
 <div id="lg" class="w"><div class="lgc"><img src="/logo.png" alt="The Success Path Library" width="260" height="150"><div class="cd" style="text-align:left"><h2 style="font-size:1.3rem">Admin login</h2><p class="mu" style="font-size:.9rem">Apna admin token daaliye</p><label for="tk">Token</label><input id="tk" type="password" placeholder="Admin token" autocomplete="current-password"><div class="err" id="er"></div><button class="btn blk" id="go" style="margin-top:6px">Login</button></div></div></div>
 <div id="app" hidden>
-<div class="top"><div class="w"><img src="/logo-mark.png" alt=""><div><b>Admin</b><small>Success Path Library</small></div><div class="sp"></div><button class="ib" id="th" aria-label="Theme">◐</button><button class="ib" id="lo" aria-label="Logout">${I.logout}</button></div></div>
+<div class="top"><div class="w"><img src="/logo-mark.png" alt=""><div><b>Admin</b><small>Success Path Library</small></div><div class="sp"></div><button class="ib" id="th" aria-label="Theme">${I.moon}</button><button class="ib" id="lo" aria-label="Logout">${I.logout}</button></div></div>
 <div class="w">
 <div class="stx"><div><b id="c1">0</b><span>Pending</span></div><div style="animation-delay:.08s"><b id="c2">0</b><span>Confirmed</span></div><div style="animation-delay:.16s"><b id="c3">0</b><span>Open complaints</span></div></div>
-<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="cf">Confirmed <em id="b2">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="nb">+ Naya booking</button></div>
-<div class="cd pane on" id="pd"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div>
+<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="cf">Confirmed <em id="b2">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="ab">Absent <em id="b4">0</em></button><button data-p="nb">+ Naya booking</button></div>
+<div class="cd pane on" id="pd"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="ab"></div>
 <div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in customer ke liye – seat seedha confirmed hogi.</p>
 <div class="gr"><div><label for="s">Seat number (1-30)</label><input id="s" placeholder="Jaise: 7" inputmode="numeric"></div><div><label for="t">Time</label><select id="t"></select></div><div><label for="n">Naam</label><input id="n" placeholder="Customer ka naam"></div><div><label for="p">Mobile number</label><input id="p" placeholder="10 digit number" inputmode="tel"></div></div>
+<label for="ad">Address (optional)</label><input id="ad" placeholder="Gaon / mohalla, post, district">
 <div class="err" id="e2"></div><button class="btn blk" id="rs" style="margin-top:6px">Reserve karein</button></div>
 <div class="rf" id="rf"></div></div></div>
 <div id="toasts"></div>
 <script>
 const SL=${JSON.stringify(SL)},$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let tok=sessionStorage.getItem('tk')||'';
 const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const lb=m=>m==3?'Poora din (24 hrs)':SL.filter((_,i)=>m>>i&1).join(', ');
+const lb=m=>m==7?'24 ghante (din-raat)':m==3?'12 ghante (6 AM – 6 PM)':SL.filter((_,i)=>m>>i&1).join(', ');
 const ago=t=>{const m=Math.max(0,Math.round((Date.now()/1000-t)/60));return m<1?'abhi':m<60?m+' min pehle':m<1440?Math.round(m/60)+' ghante pehle':Math.round(m/1440)+' din pehle'};
-$('#t').innerHTML=SL.concat(['Poora din (24 hrs)']).map((s,i)=>'<option value='+i+'>'+s+'</option>').join('');
+$('#t').innerHTML=SL.concat(['12 ghante (6 AM – 6 PM)','24 ghante (din-raat)']).map((s,i)=>'<option value='+i+'>'+s+'</option>').join('');
 function toast(m,bad){const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.textContent=m;$('#toasts').append(t);setTimeout(()=>{t.classList.add('out');setTimeout(()=>t.remove(),400)},2800)}
 document.addEventListener('pointerdown',e=>{const b=e.target.closest('.btn');if(!b)return;const r=b.getBoundingClientRect(),s=Math.max(r.width,r.height)*2,x=document.createElement('span');x.className='rp';x.style.cssText='width:'+s+'px;height:'+s+'px;left:'+(e.clientX-r.left-s/2)+'px;top:'+(e.clientY-r.top-s/2)+'px';b.append(x);setTimeout(()=>x.remove(),600)});
 $('#th').onclick=()=>{const d=document.documentElement,n=d.dataset.t=='dark'?'light':'dark';d.dataset.t=n;try{localStorage.t=n}catch(e){}};
@@ -432,19 +502,20 @@ async function rf(q){const[ok,j]=await api('data');if(ok){ren(j);if(!q)toast('Re
 $('#go').onclick=login;$('#tk').onkeydown=e=>{if(e.key=='Enter')login()};
 $('#lo').onclick=()=>{sessionStorage.removeItem('tk');location.reload()};
 $('#tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;$$('#tabs button').forEach(x=>x.classList.toggle('on',x==b));$$('.pane').forEach(p=>p.classList.toggle('on',p.id==b.dataset.p))};
-function ren(j){const b=j.bookings,pn=b.filter(x=>x.status=='pending'),cf=b.filter(x=>x.status=='confirmed'),op=j.complaints.filter(c=>c.status=='open');
-const row=(x,a,i,c)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+'</div><div class=m><a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a> · <a target=_blank rel=noopener href="https://wa.me/91'+E(x.phone)+'">WhatsApp</a></div></div><div class=ac>'+a+'</div></div>';
-const empty=(i,t)=>'<div class=em><b>'+i+'</b>'+t+'</div>';
+function ren(j){const ab=j.absences||[],b=j.bookings,pn=b.filter(x=>x.status=='pending'),cf=b.filter(x=>x.status=='confirmed'),op=j.complaints.filter(c=>c.status=='open');
+const row=(x,a,i,c)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+(x.slots==7?'<span class="tag gd">24h</span>':x.slots==3?'<span class="tag nv">12h</span>':'')+'<div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+'</div>'+(x.address?'<div class=m>📍 '+E(x.address)+'</div>':'')+'<div class=m><a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a> · <a target=_blank rel=noopener href="https://wa.me/91'+E(x.phone)+'">WhatsApp</a></div></div><div class=ac>'+a+'</div></div>';
+const td=new Date(Date.now()+19800000).toISOString().slice(0,10),empty=(i,t)=>'<div class=em><b>'+i+'</b>'+t+'</div>';
 $('#pd').innerHTML=pn.map((x,i)=>row(x,'<button class="btn sm" data-a=confirm data-id='+x.id+'>Confirm</button><button class="btn g sm" data-a=free data-q="Request reject karein?" data-id='+x.id+'>Reject</button>',i,'')).join('')||empty('🎉','Koi pending request nahi');
 $('#cf').innerHTML=cf.map((x,i)=>row(x,'<button class="btn g sm" data-a=free data-q="Seat free karein?" data-id='+x.id+'>Seat free karein</button>',i,'c')).join('')||empty('🪑','Abhi koi confirmed booking nahi');
 $('#cp').innerHTML=j.complaints.map((c,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+(c.seat||'!')+'</div><div><b>'+E(c.category)+'</b>'+(c.status=='open'?'<span class=tag>open</span>':'')+'<div>'+E(c.message)+'</div><div class=m>'+E(c.name)+' · <a href="tel:'+E(c.phone)+'">'+E(c.phone)+'</a> · '+ago(c.created_at)+'</div></div>'+(c.status=='open'?'<button class="btn sm" data-a=resolve data-id='+c.id+'>Resolved</button>':'')+'</div>').join('')||empty('✨','Koi complaint nahi');
+$('#ab').innerHTML=ab.map((x,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+x.seat+'</div><div><b>'+E(x.name)+'</b><span class="tag">'+(x.date==td?'Aaj':x.date.slice(8)+'/'+x.date.slice(5,7))+'</span><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+' bataya</div></div></div>').join('')||empty('✅','Koi absent nahi');$('#b4').textContent=ab.length;
 $('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=$('#b2').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;
 $('#b1').classList.toggle('hot',pn.length>0);$('#b3').classList.toggle('hot',op.length>0);$('#rf').textContent='Last update: '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})+' · har 20 sec me auto refresh'}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b)return;if(b.dataset.q&&!confirm(b.dataset.q))return;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api(b.dataset.a,{id:+b.dataset.id});if(!ok){toast(j.error||'Error',1);b.disabled=0;b.classList.remove('ld');return}
 toast({confirm:'Seat confirm ho gayi ✓',free:'Seat free ho gayi',resolve:'Complaint resolved ✓'}[b.dataset.a]||'Done');rf(true)});
 $('#rs').onclick=async()=>{const b=$('#rs'),v=+$('#t').value;b.disabled=1;b.classList.add('ld');
-const[ok,j]=await api('book',{seat:$('#s').value,plan:v==2?'24h':'6h',slot:v,name:$('#n').value,phone:$('#p').value});b.disabled=0;b.classList.remove('ld');
-if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p'].forEach(i=>$('#'+i).value='');toast('Seat reserve ho gayi ✓');rf(true)};
+const[ok,j]=await api('book',{seat:$('#s').value,plan:v==3?'24h':v==2?'12h':'6h',slot:v,name:$('#n').value,phone:$('#p').value,address:$('#ad').value});b.disabled=0;b.classList.remove('ld');
+if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p','ad'].forEach(i=>$('#'+i).value='');toast('Seat reserve ho gayi ✓');rf(true)};
 if(tok)login();
 </script></body></html>`;
