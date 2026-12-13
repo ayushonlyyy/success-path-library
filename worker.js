@@ -6,8 +6,8 @@ const OWNER = 'Vicky Vibhav';
 const TOTAL = 34, PUBLIC = 34, PHONE = '919031723800'; // total 34 seats (1-34), sab website se book hoti hain
 const MAP = 'https://maps.app.goo.gl/vttMbw7NjjYGMciZ8?g_st=ac';
 // slots mask: 1 = subah (6h), 2 = dopahar (6h), 3 = 12 ghante (dono), 7 = 24 ghante (din-raat)
-const PRICE = { 1: 300, 2: 300, 3: 600, 7: 800 };   // monthly fees (1 mahina)
-const OFFER = { 1: 300, 2: 300, 3: 600, 7: 700 };   // naye student ka pehla mahina (offer sirf 24 ghante plan par)
+const PRICE = { 1: 400, 2: 400, 3: 600, 7: 800 };   // monthly fees (1 mahina)
+const OFFER = { 1: 400, 2: 400, 3: 600, 7: 700 };   // naye student ka pehla mahina (offer sirf 24 ghante plan par)
 const ACTIVE = "(status='confirmed' OR (status='pending' AND created_at>unixepoch()-86400))";
 const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 const H = (s) => new Response(s, { headers: { 'content-type': 'text/html;charset=utf-8' } });
@@ -22,6 +22,8 @@ const addDays = (iso, n) => new Date(Date.parse(iso) + n * 864e5).toISOString().
 const days = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
 const dmy = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
 const dlabel = (iso, off) => (off ? 'Kal' : 'Aaj') + ' (' + dmy(iso) + ')';
+const MN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const mname = (iso) => MN[+iso.slice(5, 7) - 1] + ' ' + iso.slice(0, 4);
 const isoOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s));
 
 // Purane database ko khud update kar deta hai (naye columns + tables). Manual migration ki zarurat nahi.
@@ -38,10 +40,17 @@ function ensure(env) {
       'ALTER TABLE bookings ADD COLUMN wa_for TEXT',
       'ALTER TABLE bookings ADD COLUMN wa_at TEXT',
       'ALTER TABLE bookings ADD COLUMN inf_for TEXT',
+      'ALTER TABLE bookings ADD COLUMN ex_for TEXT',
+      'ALTER TABLE bookings ADD COLUMN credit INTEGER DEFAULT 0',
+      'ALTER TABLE bookings ADD COLUMN ref_on TEXT',
+      'ALTER TABLE payments ADD COLUMN credit_used INTEGER DEFAULT 0',
     ]) {
       try { await env.DB.prepare(q).run(); }
       catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; }
     }
+    // fees ke mahine (cycle) aur har payment ka hissa: partial payment, 2 mahine ek saath, refund isi par chalte hain
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS cycles(id INTEGER PRIMARY KEY AUTOINCREMENT,booking_id INTEGER NOT NULL,start TEXT NOT NULL,till TEXT NOT NULL,label TEXT,base INTEGER NOT NULL,due INTEGER NOT NULL,pay_id INTEGER,missed INTEGER DEFAULT 0,refunded INTEGER DEFAULT 0)').run();
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS pay_alloc(id INTEGER PRIMARY KEY AUTOINCREMENT,payment_id INTEGER NOT NULL,cycle_id INTEGER NOT NULL,amount INTEGER NOT NULL)').run();
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS hits(ip TEXT PRIMARY KEY,n INTEGER,start INTEGER,until INTEGER DEFAULT 0)').run();
   })().catch((e) => { ready = null; throw e; });
   return ready;
@@ -95,20 +104,78 @@ async function tg(env, text) {
   }).catch(() => {})));
 }
 
-// Fees record: 1 mahine ki fees. Jis din payment date daali, usi din se 1 mahina (13 Dec -> 13 Jan).
-async function addPayment(env, bk, amount, mode, paidOn) {
+// Fees record. Har payment ek ya zyada "cycle" (fees ka mahina) me jaati hai:
+//  - pehle purana baaki (oldest first), phir naya mahina. Jitna diya utna hi record hota hai (partial chalta hai).
+//  - kind: 'm1' = naya 1 mahina (payment date se 1 mahina), 'm2' = late hone par pichhla + naya mahina, 'bal' = sirf pichhla baaki.
+//  - refund credit naye mahine ki fees me se kat jata hai.
+async function openBal(env, bookingId) {
+  return (await env.DB.prepare('SELECT c.id,c.start,c.till,c.label,c.due,c.due-COALESCE((SELECT SUM(a.amount) FROM pay_alloc a WHERE a.cycle_id=c.id),0) AS bal FROM cycles c WHERE c.booking_id=? ORDER BY c.start,c.id').bind(bookingId).all()).results.filter((c) => c.bal > 0);
+}
+async function addPayment(env, bk, amount, mode, paidOn, kind) {
+  kind = kind === 'bal' ? 'bal' : kind === 'm2' ? 'm2' : 'm1';
   const on = isoOk(paidOn) && paidOn <= istDate(0) ? paidOn : istDate(0);
-  const start = on;
-  const till = addMonth(on);
-  const r = await env.DB.prepare('INSERT INTO payments(booking_id,seat,name,phone,slots,amount,mode,paid_on,valid_from,valid_till,rk) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(bk.id, bk.seat, bk.name, bk.phone, bk.slots, amount, mode === 'upi' ? 'upi' : 'cash', on, start, till, rkey()).run();
-  await env.DB.prepare('UPDATE bookings SET paid_till=? WHERE id=?').bind(till, bk.id).run();
-  return { till, pay_id: r.meta.last_row_id };
+  const f = await env.DB.prepare('SELECT * FROM bookings WHERE id=?').bind(bk.id).first();
+  if (!f) return { error: 'Booking nahi mili', code: 404 };
+  const paidTill = f.paid_till || null, credit = Math.max(0, +f.credit || 0), slots = f.slots;
+  const old = await openBal(env, f.id), oldSum = old.reduce((t, c) => t + c.bal, 0);
+  const news = [];
+  if (kind === 'bal') {
+    if (!oldSum) return { error: 'Is student ka koi baaki nahi hai', code: 400 };
+    if (amount > oldSum) return { error: 'Baaki sirf ₹' + oldSum + ' hai', code: 400 };
+  } else {
+    const base = !paidTill && f.offer && OFFER[slots] ? OFFER[slots] : PRICE[slots] || 400;
+    if (kind === 'm2') {
+      if (!(paidTill && paidTill < on)) return { error: '2 mahine tabhi chun sakte hain jab fees late ho', code: 400 };
+      news.push({ start: paidTill, till: on, label: mname(paidTill), base: PRICE[slots] || 400, missed: 1 });
+    }
+    news.push({ start: on, till: addMonth(on), label: mname(on), base, missed: 0 });
+  }
+  let cu = 0;
+  if (news.length && credit > 0) { const t = news[news.length - 1]; cu = Math.min(credit, t.base); t.due = t.base - cu; }
+  news.forEach((n) => { if (n.due == null) n.due = n.base; });
+  const vf = news.length ? news[news.length - 1].start : old[0].start, vt = news.length ? news[news.length - 1].till : old[old.length - 1].till;
+  const r = await env.DB.prepare('INSERT INTO payments(booking_id,seat,name,phone,slots,amount,mode,paid_on,valid_from,valid_till,rk,credit_used) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(f.id, f.seat, f.name, f.phone, slots, amount, mode === 'upi' ? 'upi' : 'cash', on, vf, vt, rkey(), cu).run();
+  const pid = r.meta.last_row_id;
+  let left = amount; const al = [];
+  for (const c of old) { const x = Math.min(left, c.bal); if (x > 0) { al.push([c.id, x]); left -= x; } }
+  let lastId = null;
+  for (const n of news) {
+    const cr = await env.DB.prepare('INSERT INTO cycles(booking_id,start,till,label,base,due,pay_id,missed) VALUES(?,?,?,?,?,?,?,?)').bind(f.id, n.start, n.till, n.label, n.base, n.due, pid, n.missed).run();
+    n.id = cr.meta.last_row_id; lastId = n.id;
+    const x = Math.min(left, n.due); if (x > 0) { al.push([n.id, x]); left -= x; }
+  }
+  if (left > 0 && lastId) { // jitna due tha usse zyada mila: us mahine ki fees utni maan lete hain
+    await env.DB.prepare('UPDATE cycles SET due=due+? WHERE id=?').bind(left, lastId).run();
+    const e = al.find((q) => q[0] === lastId); if (e) e[1] += left; else al.push([lastId, left]);
+  }
+  for (const [cid, x] of al) await env.DB.prepare('INSERT INTO pay_alloc(payment_id,cycle_id,amount) VALUES(?,?,?)').bind(pid, cid, x).run();
+  const till = news.length ? news[news.length - 1].till : paidTill;
+  if (news.length) await env.DB.prepare('UPDATE bookings SET paid_till=?,credit=? WHERE id=?').bind(till, credit - cu, f.id).run();
+  return { till, pay_id: pid };
 }
 const rkey = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20);
 // Receipt ka data hamesha database se aata hai, isliye nakli / undo ki hui receipt verify nahi hoti.
-const rdata = (x, key) => ({ no: 'SPL-' + x.paid_on.slice(0, 4) + '-' + String(x.id).padStart(4, '0'), key, name: x.name, seat: x.seat, plan: label(x.slots), amount: x.amount,
-  mode: x.mode === 'upi' ? 'UPI' : 'Cash', on: x.paid_on, from: x.valid_from, till: x.valid_till, phone: x.phone });
+async function rdata(env, x, key) {
+  const d = { no: 'SPL-' + x.paid_on.slice(0, 4) + '-' + String(x.id).padStart(4, '0'), key, name: x.name, seat: x.seat, plan: label(x.slots), amount: x.amount,
+    mode: x.mode === 'upi' ? 'UPI' : 'Cash', on: x.paid_on, from: x.valid_from, till: x.valid_till, phone: x.phone };
+  const cy = (await env.DB.prepare('SELECT DISTINCT c.id,c.label,c.due,c.start FROM pay_alloc a JOIN cycles c ON c.id=a.cycle_id WHERE a.payment_id=? ORDER BY c.start,c.id').bind(x.id).all()).results;
+  if (!cy.length) return { ...d, months: mname(x.valid_from || x.paid_on), due: x.amount, paid: x.amount, bal: 0, hist: [[x.paid_on, x.amount]] };
+  const ids = cy.map((c) => +c.id).join(',');
+  const hs = (await env.DB.prepare('SELECT p.paid_on d, SUM(a.amount) s FROM pay_alloc a JOIN payments p ON p.id=a.payment_id WHERE a.cycle_id IN (' + ids + ') AND p.id<=? GROUP BY p.id ORDER BY p.id').bind(x.id).all()).results;
+  const due = cy.reduce((t, c) => t + c.due, 0), paid = hs.reduce((t, h) => t + h.s, 0);
+  return { ...d, months: cy.map((c) => c.label).join(', '), due, paid, bal: Math.max(0, due - paid), hist: hs.map((h) => [h.d, h.s]) };
+}
+// Absent refund: sirf 12 ghante (max 5 din) aur 24 ghante (max 7 din). Paisa wapas nahi, agle mahine ki fees me se katta hai.
+// Refund lene ke baad agle 2 mahine nahi. Isse zyada din absent to koi refund nahi.
+async function refundList(env, today) {
+  const rows = (await env.DB.prepare("SELECT c.id cid,c.start,c.till,c.base,c.due,b.seat,b.name,b.slots,b.ref_on,(SELECT COALESCE(SUM(a.amount),0) FROM pay_alloc a WHERE a.cycle_id=c.id) paid,(SELECT COUNT(*) FROM absences x WHERE x.seat=b.seat AND x.date>=c.start AND x.date<c.till) n FROM cycles c JOIN bookings b ON b.id=c.booking_id WHERE b.status='confirmed' AND (b.slots&3)=3 AND c.refunded=0 AND c.missed=0 AND c.till<=? AND c.till>=? ORDER BY c.till DESC").bind(today, addDays(today, -60)).all()).results;
+  return rows.filter((r) => r.n > 0).map((r) => {
+    const max = r.slots === 7 ? 7 : 5, cool = r.ref_on ? addMonth(addMonth(r.ref_on)) : null;
+    const st = r.n > max ? 'over' : cool && today < cool ? 'cool' : r.paid < r.due ? 'unpaid' : 'ok';
+    return { ...r, max, cool, st, amount: Math.round((r.base * r.n) / 30) };
+  });
+}
 const amt = (v) => { const n = Math.round(+v); return n > 0 && n <= 50000 ? n : 0; };
 
 async function book(b, env, ctx, admin) {
@@ -134,7 +201,7 @@ async function book(b, env, ctx, admin) {
     if (a) {
       let id = r && r.meta && r.meta.last_row_id;
       if (!id) id = (await env.DB.prepare('SELECT id FROM bookings WHERE seat=? AND slots=? AND phone=? ORDER BY id DESC LIMIT 1').bind(seat, m, phone).first()).id;
-      paid = await addPayment(env, { id, seat, name, phone, slots: m, paid_till: null }, a, b.mode, b.paid_on);
+      paid = await addPayment(env, { id }, a, b.mode, b.paid_on, 'm1');
     }
   } else ctx.waitUntil(tg(env, '🪑 Naya seat request\nSeat ' + seat + ' · ' + label(m) + ' · ₹' + (offer ? OFFER[m] : PRICE[m]) +
     (offer ? ' (New join offer, pehla mahina)' : '') +
@@ -179,7 +246,7 @@ async function complaint(b, env, ctx) {
 
 // Mahina poora hone ka WhatsApp message (student ke register number par).
 // {n} ki jagah student ka naam lagta hai. Meta template me bhi yahi text daalna hai ({{1}} = naam).
-const FEE_T = '🌸 नमस्ते {n} जी!\nआपका Success Path Library में एक महीना पूरा हो गया है। कृपया 7 दिनों के अंदर अपनी लाइब्रेरी फीस जमा कर दें, ताकि आपकी सीट owner की निगरानी में भी और वेबसाइट पर भी कन्फर्म रहे।\nअगर इस महीने किसी कारणवश फीस जमा करना संभव नहीं है, तो कृपया owner को सूचित करें। आपकी सीट सुरक्षित रखी जाएगी।\n⚠️ ध्यान दें: 7 दिनों के अंदर न फीस जमा करने पर और न ही owner को सूचित करने पर आपकी सीट वेबसाइट पर 8वें दिन अपने आप खाली कर दी जाएगी। इसके बाद सीट किसी अन्य सदस्य को दी जा सकती है।\nकृपया समय पर फीस जमा करें।\nधन्यवाद! 🙏\nTeam Success Path Library';
+const FEE_T = '🌸 नमस्ते {n} जी!\nआपका Success Path Library में एक महीना पूरा हो गया है। कृपया 7 दिनों के अंदर अपनी लाइब्रेरी फीस जमा कर दें, ताकि आपकी सीट owner की निगरानी में भी और वेबसाइट पर भी कन्फर्म रहे।\nअगर इस महीने किसी कारणवश फीस जमा करना संभव नहीं है, तो कृपया owner को सूचित करें। ऐसी स्थिति में अगले महीने आपको पिछले महीने और इस महीने, दोनों की फीस एक साथ जमा करनी होगी। आपकी सीट सुरक्षित रखी जाएगी।\n⚠️ ध्यान दें: अगर आप 7 दिनों के अंदर न फीस जमा करते हैं और न ही owner को सूचित करते हैं, तो आपकी सीट owner द्वारा वेबसाइट पर खाली की जा सकती है। इसके बाद सीट किसी अन्य सदस्य को दी जा सकती है।\nकृपया समय पर फीस जमा करें।\nधन्यवाद! 🙏\nTeam Success Path Library';
 const feeMsg = (n) => FEE_T.replace('{n}', n);
 
 // WhatsApp Business Cloud API se seedha bhejna (secrets: WA_TOKEN, WA_PHONE_ID; optional WA_TEMPLATE, WA_LANG). Secrets na hon to null.
@@ -196,11 +263,11 @@ async function waSend(env, bk) {
   } catch (e) { return false; }
 }
 
-// Roz subah: mahina poora hone ke agle din message; 8ve din (7 din baad) bina fees / bina soochna ke seat khali.
+// Roz subah: mahina poora hone ke agle din message. 7 din baad bina fees / bina soochna ke seat apne aap khali nahi hoti: owner ko Telegram par yaad aata hai, seat admin khud hatata hai.
 async function monthly(env) {
   await ensure(env);
   const today = istDate(0);
-  const rows = (await env.DB.prepare("SELECT id,seat,name,phone,paid_till,wa_for,wa_at,inf_for FROM bookings WHERE status='confirmed' AND paid_till IS NOT NULL AND paid_till<?").bind(today).all()).results;
+  const rows = (await env.DB.prepare("SELECT id,seat,name,phone,paid_till,wa_for,wa_at,inf_for,ex_for FROM bookings WHERE status='confirmed' AND paid_till IS NOT NULL AND paid_till<?").bind(today).all()).results;
   const sent = [], manual = [], failed = [], freed = [];
   for (const r of rows) {
     if (r.wa_for !== r.paid_till) {
@@ -208,8 +275,8 @@ async function monthly(env) {
       if (ok === true) { sent.push(r); await env.DB.prepare('UPDATE bookings SET wa_for=?,wa_at=? WHERE id=?').bind(r.paid_till, today, r.id).run(); }
       else if (ok === false) failed.push(r);
       else { manual.push(r); await env.DB.prepare('UPDATE bookings SET wa_for=?,wa_at=? WHERE id=?').bind(r.paid_till, today, r.id).run(); }
-    } else if (r.inf_for !== r.paid_till && r.wa_at && today >= addDays(r.wa_at, 7)) {
-      await env.DB.prepare('DELETE FROM bookings WHERE id=?').bind(r.id).run();
+    } else if (r.inf_for !== r.paid_till && r.ex_for !== r.paid_till && r.wa_at && today >= addDays(r.wa_at, 7)) {
+      await env.DB.prepare('UPDATE bookings SET ex_for=? WHERE id=?').bind(r.paid_till, r.id).run();
       freed.push(r);
     }
   }
@@ -222,7 +289,7 @@ async function monthly(env) {
     if (!env.SITE_URL) t += '\n\n(Tip: SITE_URL secret daal denge to yahan seedha WhatsApp link aayega)';
   }
   if (failed.length) t += '\n\n⚠️ Message nahi ja paya (kal dobara koshish hogi):\n' + L(failed);
-  if (freed.length) t += '\n\n🪑 Seat khali ho gayi (7 din me na fees, na soochna):\n' + L(freed);
+  if (freed.length) t += '\n\n⏰ 7 din ho gaye, na fees aayi na owner ko soochna mili. Seat hatani hai ya nahi, admin me dekh kar aap tay kijiye:\n' + L(freed);
   if (t) await tg(env, '📅 Monthly fees check (' + dmy(today) + ')' + t);
 }
 
@@ -265,7 +332,7 @@ export default {
         await ensure(env);
         const key = p.slice(3);
         const x = /^[0-9a-f]{20}$/.test(key) ? await env.DB.prepare('SELECT * FROM payments WHERE rk=?').bind(key).first() : null;
-        const d = x ? rdata(x, key) : null;
+        const d = x ? await rdata(env, x, key) : null;
         if (d) d.phone = '******' + String(d.phone).slice(-4);
         const res = H(RPAGE.replace('__D__', () => JSON.stringify(d).replace(/</g, '\\u003c')));
         res.headers.set('cache-control', 'no-store');
@@ -306,10 +373,11 @@ export default {
           const res = J({
             today,
             blocked: (await env.DB.prepare('SELECT ip,until FROM hits WHERE until>unixepoch() ORDER BY until DESC LIMIT 100').all()).results,
-            bookings: (await env.DB.prepare('SELECT * FROM bookings WHERE ' + ACTIVE + ' ORDER BY seat').all()).results,
+            bookings: (await env.DB.prepare('SELECT b.*,COALESCE((SELECT SUM(c.due) FROM cycles c WHERE c.booking_id=b.id),0)-COALESCE((SELECT SUM(a.amount) FROM pay_alloc a JOIN cycles c ON c.id=a.cycle_id WHERE c.booking_id=b.id),0) AS bal FROM bookings b WHERE ' + ACTIVE.replace(/status/g, 'b.status').replace(/created_at/g, 'b.created_at') + ' ORDER BY b.seat').all()).results,
+            refunds: await refundList(env, today),
             complaints: (await env.DB.prepare("SELECT * FROM complaints ORDER BY (status='open') DESC, id DESC LIMIT 50").all()).results,
             absences: (await env.DB.prepare('SELECT * FROM absences WHERE date>=? ORDER BY date, id DESC LIMIT 60').bind(today).all()).results,
-            payments: (await env.DB.prepare('SELECT * FROM payments ORDER BY id DESC LIMIT 500').all()).results,
+            payments: (await env.DB.prepare('SELECT p.*,(SELECT group_concat(c.label,\', \') FROM pay_alloc a JOIN cycles c ON c.id=a.cycle_id WHERE a.payment_id=p.id) AS months FROM payments p ORDER BY p.id DESC LIMIT 500').all()).results,
             stats: (await env.DB.prepare('SELECT mode, SUM(amount) s, COUNT(*) c FROM payments WHERE paid_on>=? GROUP BY mode').bind(today.slice(0, 7) + '-01').all()).results,
           });
           const exp = Math.floor(Date.now() / 1000) + YEAR;
@@ -324,30 +392,43 @@ export default {
           if (!bk) return J({ error: 'Booking nahi mili' }, 404);
           await env.DB.prepare("UPDATE bookings SET status='confirmed' WHERE id=?").bind(bk.id).run();
           const a = amt(b.amount);
-          return J({ ok: true, ...(a ? await addPayment(env, bk, a, b.mode, b.paid_on) : {}) });
+          if (!a) return J({ ok: true });
+          const pr = await addPayment(env, bk, a, b.mode, b.paid_on, 'm1');
+          return pr.error ? J({ error: pr.error }, pr.code || 400) : J({ ok: true, ...pr });
         }
         if (post && p === '/api/admin/pay') {
           const bk = await env.DB.prepare("SELECT * FROM bookings WHERE id=? AND status='confirmed'").bind(+b.id).first();
           if (!bk) return J({ error: 'Booking nahi mili' }, 404);
           const a = amt(b.amount);
           if (!a) return J({ error: 'Sahi rupaye likhiye' }, 400);
-          return J({ ok: true, ...(await addPayment(env, bk, a, b.mode, b.paid_on)) });
+          const pr = await addPayment(env, bk, a, b.mode, b.paid_on, b.kind);
+          return pr.error ? J({ error: pr.error }, pr.code || 400) : J({ ok: true, ...pr });
         }
         if (post && p === '/api/admin/receipt') {
           const x = await env.DB.prepare('SELECT * FROM payments WHERE id=?').bind(+b.id).first();
           if (!x) return J({ error: 'Payment nahi mili' }, 404);
           let key = x.rk;
           if (!key) { key = rkey(); await env.DB.prepare('UPDATE payments SET rk=? WHERE id=?').bind(key, x.id).run(); }
-          return J(rdata(x, key));
+          return J(await rdata(env, x, key));
         }
         if (post && p === '/api/admin/undopay') {
           const pay = await env.DB.prepare('SELECT * FROM payments WHERE id=?').bind(+b.id).first();
           if (!pay) return J({ error: 'Payment nahi mili' }, 404);
           const last = await env.DB.prepare('SELECT MAX(id) m FROM payments WHERE booking_id=?').bind(pay.booking_id).first();
           if (last.m !== pay.id) return J({ error: 'Sirf aakhri payment undo ho sakti hai' }, 400);
+          await env.DB.prepare('DELETE FROM pay_alloc WHERE payment_id=?').bind(pay.id).run();
+          await env.DB.prepare('DELETE FROM cycles WHERE pay_id=?').bind(pay.id).run();
           await env.DB.prepare('DELETE FROM payments WHERE id=?').bind(pay.id).run();
           const t2 = await env.DB.prepare('SELECT MAX(valid_till) t FROM payments WHERE booking_id=?').bind(pay.booking_id).first();
-          await env.DB.prepare('UPDATE bookings SET paid_till=? WHERE id=?').bind((t2 && t2.t) || null, pay.booking_id).run();
+          await env.DB.prepare('UPDATE bookings SET paid_till=?,credit=COALESCE(credit,0)+? WHERE id=?').bind((t2 && t2.t) || null, +pay.credit_used || 0, pay.booking_id).run();
+          return J({ ok: true });
+        }
+        if (post && p === '/api/admin/refund') {
+          const r = (await refundList(env, istDate(0))).find((q) => q.cid === +b.id);
+          if (!r || r.st !== 'ok') return J({ error: 'Is student ko abhi refund nahi mil sakta' }, 400);
+          await env.DB.prepare('UPDATE bookings SET credit=COALESCE(credit,0)+?,ref_on=? WHERE id=(SELECT booking_id FROM cycles WHERE id=?)').bind(r.amount, istDate(0), r.cid).run();
+          await env.DB.prepare('UPDATE cycles SET refunded=1 WHERE id=?').bind(r.cid).run();
+          ctx.waitUntil(tg(env, '💸 Refund credit laga\nSeat ' + r.seat + ' ' + r.name + '\n' + r.n + ' din absent · ₹' + r.amount + ' agli fees me se katega'));
           return J({ ok: true });
         }
         if (post && p === '/api/admin/remindtest') { // sirf test: ek seat ka reminder link Telegram par bhejta hai, database nahi badalta
@@ -430,7 +511,8 @@ h1,h2,h3{line-height:1.15;letter-spacing:-.02em}.mu{color:var(--mu)}
 
 // Receipt ki photo (canvas) – admin aur verify page dono isi ko use karte hain.
 const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
-  const c = document.createElement('canvas'), W = 1080, Ht = 1500, g = c.getContext('2d');
+  const c = document.createElement('canvas'), W = 1080, g = c.getContext('2d');
+  const hist = (d.hist && d.hist.length ? d.hist : [[d.on, d.amount]]), part = (d.bal || 0) > 0, rows = (hist.length > 1 || part) ? hist.length + 1 : 0, EX = rows * 50, Ht = 1500 + EX;
   c.width = W; c.height = Ht;
   const BG = '#050608', WHITE = '#ffffff', SOFT = '#d6dbe8', LABEL = '#aab3c7', LINE = '#2c313d';
   const SANS = 'system-ui, Roboto, Arial, sans-serif';
@@ -469,15 +551,23 @@ const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
   // table
   L('DESCRIPTION', 80, 968); L('VALID PERIOD', 540, 968); L('AMOUNT', W - 80, 968, 'right');
   g.fillStyle = LINE; g.fillRect(80, 988, W - 160, 2);
-  T('Library fee (1 month)', 80, 1046, 30, WHITE, 700, 'left', 480); T(dt(d.from) + ' - ' + dt(d.till), 540, 1046, 26, WHITE, 600, 'left', 320); T('₹' + d.amount.toLocaleString('en-IN'), W - 80, 1046, 30, WHITE, 800, 'right');
+  T('Library fee', 80, 1034, 30, WHITE, 700, 'left', 450); T(d.months || '1 month', 80, 1066, 23, SOFT, 400, 'left', 440); T(dt(d.from) + ' - ' + dt(d.till), 540, 1046, 26, WHITE, 600, 'left', 320); T('₹' + (d.due || d.amount).toLocaleString('en-IN'), W - 80, 1046, 30, WHITE, 800, 'right');
   g.fillStyle = LINE; g.fillRect(80, 1078, W - 160, 2);
+  if (rows) {
+    let yy = 1126;
+    hist.forEach((h) => { T('Payment received on ' + dt(h[0]), 80, yy, 25, SOFT); T('₹' + h[1].toLocaleString('en-IN'), W - 80, yy, 27, WHITE, 700, 'right'); yy += 50; });
+    if (part) { T('Balance still due', 80, yy, 25, '#fbbf24', 700); T('₹' + d.bal.toLocaleString('en-IN'), W - 80, yy, 27, '#fbbf24', 800, 'right'); }
+    else { T('Fully paid', 80, yy, 25, '#34d399', 700); T('₹' + (d.paid || d.amount).toLocaleString('en-IN'), W - 80, yy, 27, '#34d399', 800, 'right'); }
+    g.fillStyle = LINE; g.fillRect(80, yy + 24, W - 160, 2);
+  }
+  g.save(); g.translate(0, EX);
   // total
   L('AMOUNT IN WORDS', 80, 1140); T('Rupees ' + words(d.amount) + ' only', 80, 1184, 27, WHITE, 600, 'left', 470);
-  L('TOTAL PAID', W - 80, 1140, 'right'); T('₹' + d.amount.toLocaleString('en-IN'), W - 80, 1214, 72, WHITE, 800, 'right');
+  L(rows ? 'PAID NOW' : 'TOTAL PAID', W - 80, 1140, 'right'); T('₹' + d.amount.toLocaleString('en-IN'), W - 80, 1214, 72, WHITE, 800, 'right');
   g.fillStyle = LINE; g.fillRect(80, 1256, W - 160, 2);
   // payment
   L('PAYMENT DETAILS', 80, 1306); T('Mode: ' + String(d.mode || '').toUpperCase(), 80, 1348, 27, WHITE, 600);
-  R(80, 1374, 130, 52, 26, null, '#34d399', 3); T('PAID', 145, 1411, 28, '#34d399', 800, 'center');
+  R(80, 1374, part ? 190 : 130, 52, 26, null, part ? '#fbbf24' : '#34d399', 3); T(part ? 'PART PAID' : 'PAID', part ? 175 : 145, 1411, 28, part ? '#fbbf24' : '#34d399', 800, 'center');
   // QR
   if (window.qrcode) {
     const q = window.qrcode(0, 'M'); q.addData(url); q.make();
@@ -491,6 +581,7 @@ const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
   g.fillStyle = SOFT; g.fillRect(W - 380, 1376, 300, 2);
   T('Owner', W - 80, 1412, 22, LABEL, 600, 'right');
   T('Computer generated receipt  •  Verify: ' + url, W / 2, 1482, 18, LABEL, 500, 'center', W - 140);
+  g.restore();
   return c;
 }`;
 const QRJS = '<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" defer></script>';
@@ -686,7 +777,7 @@ input,select,textarea{font-size:16px}
 </div></header>
 
 <main class="w" id="main">
-<div class="st rv"><div><b>34</b><span>Total seats</span></div><div><b>₹300</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
+<div class="st rv"><div><b>34</b><span>Total seats</span></div><div><b>₹400</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
 <div class="qa"><a class="cd rv" href="#absent">${I.clock}<b>Absent batayein</b></a><a class="cd rv" style="--rd:.08s" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
 <section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Library hall me total 34 seats hain (seat 1 se 34).</p>
@@ -862,6 +953,7 @@ body{background:var(--bg)}.w{max-width:760px}
 #md.on{transform:none;visibility:visible}#md:before{content:"";display:block;width:44px;height:5px;border-radius:9px;background:var(--bd);margin:0 auto 14px}
 @media(min-width:620px){#md{bottom:auto;top:50%;border-radius:26px;transform:translateY(-40%) scale(.95);opacity:0;visibility:hidden;transition:transform .4s var(--ease),opacity .3s,visibility .3s}#md.on{transform:translateY(-50%);opacity:1;visibility:visible}}
 #md h2{font-size:1.25rem;font-weight:800}.mseg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+#kseg [hidden]{display:none}#kseg{display:flex;gap:8px}#kseg button{flex:1;padding:12px 6px}.bal{color:var(--no);font-weight:800}.crd{color:var(--ok);font-weight:700}
 .mseg button{padding:12px;border-radius:13px;border:1.5px solid var(--bd);background:var(--bg);font-weight:700;cursor:pointer;transition:.2s}.mseg button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 2px}.chips span{background:var(--bg);border:1px solid var(--bd);padding:5px 12px;border-radius:99px;font-size:.8rem;font-weight:700}
 [hidden]{display:none!important}
@@ -876,9 +968,9 @@ body{background:var(--bg)}.w{max-width:760px}
 <div class="top"><div class="w"><img src="/logo-mark.png" alt=""><div><b>Admin</b><small>Success Path Library</small></div><div class="sp"></div><button class="ib" id="th" aria-label="Theme">${I.moon}</button><button class="ib" id="lo" aria-label="Logout">${I.logout}</button></div></div>
 <div class="w">
 <div class="stx"><div><b id="c1">0</b><span>Pending</span></div><div style="animation-delay:.08s"><b id="c2">0</b><span>Fees due</span></div><div style="animation-delay:.16s"><b id="c3">0</b><span>Open complaints</span></div></div>
-<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Confirmed <em id="b5">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="ab">Absent <em id="b4">0</em></button><button data-p="bl">Blocked <em id="b6">0</em></button><button data-p="nb">+ Naya booking</button></div>
+<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Confirmed <em id="b5">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="ab">Absent <em id="b4">0</em></button><button data-p="rfd">Refund <em id="b7">0</em></button><button data-p="bl">Blocked <em id="b6">0</em></button><button data-p="nb">+ Naya booking</button></div>
 <input id="q" type="search" placeholder="Naam, seat ya number se dhoondein" aria-label="Search">
-<div class="cd pane on" id="pd"></div><div class="cd pane" id="fe"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="ab"></div><div class="cd pane" id="bl"></div>
+<div class="cd pane on" id="pd"></div><div class="cd pane" id="fe"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="ab"></div><div class="cd pane" id="rfd"></div><div class="cd pane" id="bl"></div>
 <div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in ke liye – seat seedha confirmed hogi. Total 34 seats (1 se 34).</p>
 <div class="gr"><div><label for="s">Seat number (1-34)</label><input id="s" placeholder="Jaise: 7" inputmode="numeric"></div><div><label for="t">Time</label><select id="t"></select></div><div><label for="n">Naam</label><input id="n" placeholder="Customer ka naam"></div><div><label for="p">Mobile number</label><input id="p" placeholder="10 digit number" inputmode="tel"></div></div>
 <label for="ad">Address (optional)</label><input id="ad" placeholder="Gaon / mohalla, post, district">
@@ -921,9 +1013,9 @@ $('#tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;$$('#tabs
 /* fees status */
 function fs(x){const T=D.today;if(!x.paid_till)return{c:'nr',t:'Fees record nahi daala',s:2};const d=diff(x.paid_till,T);
 if(d<0)return{c:'due',t:(-d)+' din late · '+dmy(x.paid_till)+' ko khatam hui',s:0};if(d==0)return{c:'soon',t:'Aaj last din',s:1};if(d<=3)return{c:'soon',t:d+' din me khatam · '+dmy(x.paid_till),s:1};return{c:'ok',t:d+' din baaki · '+dmy(x.paid_till)+' tak',s:3}}
-const wst=x=>x.paid_till&&x.wa_for==x.paid_till?(x.inf_for==x.paid_till?'<div class=m>✅ Owner ko bataya – seat safe hai</div>':'<div class=m>📩 Message gaya '+dmy(x.wa_at)+' · seat '+dmy(addD(x.wa_at,7))+' ko khali hogi</div>'):'';
+const wst=x=>x.paid_till&&x.wa_for==x.paid_till?(x.inf_for==x.paid_till?'<div class=m>✅ Owner ko bataya – seat safe hai</div>':'<div class=m>📩 Message gaya '+dmy(x.wa_at)+' · '+dmy(addD(x.wa_at,7))+' tak intezaar, uske baad seat aap khud hatayenge</div>'):'';
 function wa(x,f){const n=x.name,m=f.c=='due'?FM.replace('{n}',n):f.c=='nr'?'Namaste '+n+', Success Path Library ki fees jama karni baaki hai. Kripya fees jama kar dein. Dhanyawad.':'Namaste '+n+', aapki Success Path Library ki fees '+dmy(x.paid_till)+' ko khatam ho rahi hai. Kripya renew kar lein. Dhanyawad.';return'https://wa.me/91'+x.phone+'?text='+encodeURIComponent(m)}
-const hist=id=>{const l=D.payments.filter(p=>p.booking_id==id);return l.map((p,i)=>'<div class=hr><span>'+dmy(p.paid_on)+'</span><b>'+rs(p.amount)+'</b><span>'+(p.mode=='upi'?'UPI':'Cash')+'</span><span>'+dmy(p.valid_from)+' se '+dmy(p.valid_till)+'</span>'+'<button class="btn g sm" data-rc='+p.id+'>Receipt</button>'+(i==0?'<button class="btn g sm" data-a=undopay data-q="Ye payment undo karein?" data-id='+p.id+'>Undo</button>':'')+'</div>').join('')||'<span class=mu>Abhi tak koi payment nahi</span>'};
+const hist=id=>{const l=D.payments.filter(p=>p.booking_id==id);return l.map((p,i)=>'<div class=hr><span>'+dmy(p.paid_on)+'</span><b>'+rs(p.amount)+'</b><span>'+(p.mode=='upi'?'UPI':'Cash')+'</span><span>'+E(p.months||'')+' · '+dmy(p.valid_from)+' se '+dmy(p.valid_till)+'</span>'+'<button class="btn g sm" data-rc='+p.id+'>Receipt</button>'+(i==0?'<button class="btn g sm" data-a=undopay data-q="Ye payment undo karein?" data-id='+p.id+'>Undo</button>':'')+'</div>').join('')||'<span class=mu>Abhi tak koi payment nahi</span>'};
 function ren(j){D=j;const b=j.bookings,T=j.today,ab=j.absences||[],pn=b.filter(x=>x.status=='pending'),cf=b.filter(x=>x.status=='confirmed'),op=j.complaints.filter(c=>c.status=='open');
 const empty=(i,t)=>'<div class=em><b>'+i+'</b>'+t+'</div>';
 const row=(x,a,i,c,extra)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+'</div>'+(extra||'')+(x.address?'<div class=m>📍 '+E(x.address)+'</div>':'')+'<div class=m><a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a> · <a target=_blank rel=noopener href="https://wa.me/91'+E(x.phone)+'">WhatsApp</a></div></div><div class=ac>'+a+'</div></div>';
@@ -936,11 +1028,14 @@ const fr=cf.filter(x=>x.seat<=PUBN).map(x=>({x,f:fs(x)})).sort((a,c)=>a.f.s-c.f.
 const G=[['due','Due ho gayi','var(--no)'],['soon','Jaldi due','#f59e0b'],['nr','Fees record nahi','#6b779d'],['ok','Sab theek','var(--ok)']];
 const sv=m=>(j.stats.find(s=>s.mode==m)||{}).s||0,tot=sv('cash')+sv('upi'),cnt=j.stats.reduce((a,s)=>a+s.c,0);
 let h='<div class=sm><div><b>'+rs(tot)+'</b><span>Is mahine ('+cnt+')</span></div><div><b>'+rs(sv('cash'))+'</b><span>Cash</span></div><div><b>'+rs(sv('upi'))+'</b><span>UPI</span></div></div>';
-G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div class=sh><i style="background:'+g[2]+'"></i>'+g[1]+' <em>'+l.length+'</em></div>'+l.map(({x,f},i)=>'<div class=fr><div class=it style="--d:'+Math.min(i,8)*.04+'s"><div class="sb '+f.c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class="m fs '+f.c+'">'+f.t+'</div>'+wst(x)+'<div class=m>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></div></div><div class=ac><button class="btn sm" data-pay='+x.id+' data-k=pay>Fees mili</button>'+(f.c=='due'?'<button class="btn g sm" data-a=inform data-id='+x.id+'>'+(x.inf_for==x.paid_till?'Safe hatao':'Owner ko bataya')+'</button>':'')+(f.c!='ok'?'<a class="btn g sm" target=_blank rel=noopener href="'+wa(x,f)+'">Reminder</a>':'')+(/demo/i.test(x.name)?'<button class="btn g sm" data-a=remindtest data-id='+x.id+'>🧪 Test</button>':'')+'<button class="btn g sm" data-h='+x.id+'>History</button></div></div><div class=hist id=h'+x.id+(OPEN[x.id]?'':' hidden')+'>'+hist(x.id)+'</div></div>').join('')});
+G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div class=sh><i style="background:'+g[2]+'"></i>'+g[1]+' <em>'+l.length+'</em></div>'+l.map(({x,f},i)=>'<div class=fr><div class=it style="--d:'+Math.min(i,8)*.04+'s"><div class="sb '+f.c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class="m fs '+f.c+'">'+f.t+'</div>'+wst(x)+(x.bal>0?'<div class="m bal">Baaki: '+rs(x.bal)+'</div>':'')+(x.credit>0?'<div class="m crd">Refund credit: '+rs(x.credit)+' (agli fees me se katega)</div>':'')+'<div class=m>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></div></div><div class=ac><button class="btn sm" data-pay='+x.id+' data-k=pay>Fees mili</button>'+(f.c=='due'?'<button class="btn g sm" data-a=inform data-id='+x.id+'>'+(x.inf_for==x.paid_till?'Safe hatao':'Owner ko bataya')+'</button>':'')+(f.c!='ok'?'<a class="btn g sm" target=_blank rel=noopener href="'+wa(x,f)+'">Reminder</a>':'')+(/demo/i.test(x.name)?'<button class="btn g sm" data-a=remindtest data-id='+x.id+'>🧪 Test</button>':'')+'<button class="btn g sm" data-h='+x.id+'>History</button></div></div><div class=hist id=h'+x.id+(OPEN[x.id]?'':' hidden')+'>'+hist(x.id)+'</div></div>').join('')});
 $('#fe').innerHTML=h+(fr.length?'':empty('💰','Abhi koi confirmed student nahi'));
 /* complaints + absent */
 $('#cp').innerHTML=j.complaints.map((c,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+(c.seat||'!')+'</div><div><b>'+E(c.category)+'</b>'+(c.status=='open'?'<span class=tag>open</span>':'')+'<div>'+E(c.message)+'</div><div class=m>'+E(c.name)+' · <a href="tel:'+E(c.phone)+'">'+E(c.phone)+'</a> · '+ago(c.created_at)+'</div></div>'+(c.status=='open'?'<button class="btn sm" data-a=resolve data-id='+c.id+'>Resolved</button>':'')+'</div>').join('')||empty('✨','Koi complaint nahi');
 $('#ab').innerHTML=ab.map((x,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+x.seat+'</div><div><b>'+E(x.name)+'</b><span class="tag">'+(x.date==T?'Aaj':dmy(x.date))+'</span><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+' bataya</div></div></div>').join('')||empty('✅','Koi absent nahi');
+const rl=j.refunds||[],rm={ok:'',over:'Zyada din absent – refund nahi',cool:'Pichhla refund abhi liya hua hai – agle 2 mahine nahi',unpaid:'Pehle is mahine ki fees poori jama honi chahiye'};
+$('#rfd').innerHTML='<p class=mu style="font-size:.84rem;margin:0 0 12px">12 ghante: 1 se 5 din absent. 24 ghante: 1 se 7 din absent. Paisa wapas nahi hota, agli fees me se katta hai. Ek baar lene ke baad agle 2 mahine nahi.</p>'+(rl.map((r,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+(r.st=='ok'?'c':'w2')+'">'+r.seat+'</div><div><b>'+E(r.name)+'</b><span class=tag>'+(r.slots==7?'24 ghante':'12 ghante')+'</span><div class=m>'+dmy(r.start)+' se '+dmy(r.till)+' · '+r.n+' din absent (max '+r.max+')</div>'+(r.st=='ok'?'<div class="m crd">Refund: '+rs(r.amount)+' (fees '+rs(r.base)+' ÷ 30 × '+r.n+')</div>':'<div class=m>'+rm[r.st]+'</div>')+'</div>'+(r.st=='ok'?'<button class="btn sm" data-a=refund data-q="'+rs(r.amount)+' ka refund credit lagayein?" data-id='+r.cid+'>Refund lagao</button>':'')+'</div>').join('')||empty('✅','Abhi koi refund nahi banta'));
+$('#b7').textContent=rl.filter(r=>r.st=='ok').length;
 const due=fr.filter(r=>r.f.c=='due').length,warn=fr.filter(r=>r.f.c!='ok').length;
 $('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=due;$('#b2').textContent=warn;$('#b5').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;$('#b4').textContent=ab.length;
 const bl=j.blocked||[];$('#b6').textContent=bl.length;
@@ -952,29 +1047,40 @@ $('#rf').textContent='Last update: '+new Date().toLocaleTimeString('en-IN',{hour
 function mo(h){$('#md').innerHTML=h;$('#ov').classList.add('on');$('#md').classList.add('on');document.body.classList.add('lock')}
 function mc(){$('#ov').classList.remove('on');$('#md').classList.remove('on');document.body.classList.remove('lock')}
 $('#ov').onclick=mc;addEventListener('keydown',e=>{if(e.key=='Escape')mc()});
-function pvw(){const x=D.bookings.find(b=>b.id==PX.id),on=$('#pd2').value||D.today,s=on,e=(()=>{const[y,m,d]=on.split('-').map(Number),l=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d,l))).toISOString().slice(0,10)})();$('#pv').textContent='Fees '+dmy(s)+' se '+dmy(e)+' tak chalegi (1 mahina)'}
-function openPay(id,k){const x=D.bookings.find(b=>b.id==id);if(!x)return;const first=!x.paid_till,off=first&&x.offer&&OF[x.slots]!=PR[x.slots],a=(off?OF:PR)[x.slots]||300;PX={id,k};PM='cash';
+const endM=on=>{const[y,m,d]=on.split('-').map(Number),l=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d,l))).toISOString().slice(0,10)},MNm=['January','February','March','April','May','June','July','August','September','October','November','December'],mn=i=>MNm[+i.slice(5,7)-1]+' '+i.slice(0,4);
+function pcalc(set){const x=D.bookings.find(b=>b.id==PX.id),on=$('#pd2').value||D.today,late=!!(x.paid_till&&x.paid_till<on),first=!x.paid_till,off=first&&x.offer&&OF[x.slots]!=PR[x.slots],b1=(off?OF:PR)[x.slots]||400,cr=+x.credit||0,bal=+x.bal||0;
+if(PX.kind=='m2'&&!late)PX.kind='m1';if(PX.kind=='bal'&&!bal)PX.kind='m1';
+const m2=$('#k2');if(m2)m2.hidden=!late;$$('#kseg button').forEach(b=>b.classList.toggle('on',b.dataset.k2==PX.kind));
+let need,t;if(PX.kind=='bal'){need=bal;t='Sirf pichhla baaki jama hoga. Seat ki date nahi badlegi.'}
+else{need=bal+(b1-Math.min(cr,b1))+(PX.kind=='m2'?(PR[x.slots]||400):0);t=PX.kind=='m2'?'2 mahine: '+mn(x.paid_till)+' + '+mn(on)+'. Seat '+dmy(endM(on))+' tak.':'Fees '+dmy(on)+' se '+dmy(endM(on))+' tak chalegi (1 mahina)'}
+PX.need=need;if(set)$('#pa').value=need;$('#pv').textContent=t;pshort()}
+function pshort(){const a=Math.round(+$('#pa').value)||0,n=PX.need||0,e=$('#pv2');if(!e)return;e.textContent=a>0&&a<n?'Baaki rahega '+rs(n-a)+' (baad me jama kar sakte hain)':'';e.hidden=!e.textContent}
+function pvw(){pcalc(0)}
+function openPay(id,k){const x=D.bookings.find(b=>b.id==id);if(!x)return;PX={id,k,kind:'m1'};PM='cash';const bal=+x.bal||0,cr=+x.credit||0,exp=x.paid_till&&x.paid_till<D.today;if(bal>0&&!exp)PX.kind='bal';
 mo('<h2>'+(k=='confirm'?'Confirm + fees':'Fees mili')+'</h2><div class=chips><span>Seat '+x.seat+'</span><span>'+E(x.name)+'</span><span>'+lb(x.slots)+'</span></div>'+
-'<label for=pa>Kitne rupaye mile (₹)</label><input id=pa type=number inputmode=numeric value='+a+' min=1>'+(off?'<div class=hint>New join offer laga hai (pehla mahina). Standard fees '+rs(PR[x.slots])+'.</div>':'')+
+(bal>0?'<div class="hint bal">Pichhla baaki: '+rs(bal)+'</div>':'')+(cr>0?'<div class="hint crd">Refund credit '+rs(cr)+' is fees me se kat jayega</div>':'')+
+(x.paid_till?'<label>Kya jama ho raha hai</label><div class=mseg id=kseg><button data-k2=bal'+(bal>0?'':' hidden')+'>Sirf baaki</button><button data-k2=m1>1 mahina</button><button data-k2=m2 id=k2>2 mahine</button></div>':'')+
+'<label for=pa>Kitne rupaye mile (₹)</label><input id=pa type=number inputmode=numeric min=1><div class=hint id=pv2 hidden style="color:var(--no);font-weight:700"></div>'+
 '<label>Kaise mile</label><div class=mseg><button class=on data-m=cash>Cash</button><button data-m=upi>UPI</button></div>'+
 '<label for=pd2>Kis din mile</label><input id=pd2 type=date value='+D.today+' max='+D.today+'><div class=pv id=pv></div><div class=err id=pe></div>'+
-'<button class="btn blk" id=psv style="margin-top:6px">Fees mili – Save</button>'+(k=='confirm'?'<button class="btn g blk" id=pskip style="margin-top:10px">Bina fees ke confirm karein</button>':'')+'<button class="btn g blk" data-x style="margin-top:10px">Cancel</button>');pvw()}
-document.addEventListener('input',e=>{if(e.target.id=='pd2')pvw()});
+'<button class="btn blk" id=psv style="margin-top:6px">Fees mili – Save</button>'+(k=='confirm'?'<button class="btn g blk" id=pskip style="margin-top:10px">Bina fees ke confirm karein</button>':'')+'<button class="btn g blk" data-x style="margin-top:10px">Cancel</button>');pcalc(1)}
+document.addEventListener('input',e=>{if(e.target.id=='pd2')pcalc(1);if(e.target.id=='pa')pshort()});
 document.addEventListener('click',async e=>{const t=e.target;
 if(t.closest('[data-x]'))return mc();
 if(t.closest('#shr'))return sharePic();
 const rb=t.closest('[data-rc]');if(rb)return receipt(+rb.dataset.rc);
+const kb=t.closest('[data-k2]');if(kb){PX.kind=kb.dataset.k2;return pcalc(1)}
 const m=t.closest('[data-m]');if(m){PM=m.dataset.m;$$('.mseg button').forEach(b=>b.classList.toggle('on',b==m));return}
 const pb=t.closest('[data-pay]');if(pb)return openPay(+pb.dataset.pay,pb.dataset.k||'pay');
 const hb=t.closest('[data-h]');if(hb){const id=hb.dataset.h,el=$('#h'+id);el.hidden=!el.hidden;OPEN[id]=!el.hidden;return}
 const sv=t.closest('#psv'),sk=t.closest('#pskip');
 if(sv||sk){const btn=sv||sk,a=Math.round(+$('#pa').value);if(sv&&!(a>0)){$('#pe').textContent='Rupaye likhiye';return}
-btn.disabled=1;btn.classList.add('ld');const body={id:PX.id};if(sv){body.amount=a;body.mode=PM;body.paid_on=$('#pd2').value||D.today}
+btn.disabled=1;btn.classList.add('ld');const body={id:PX.id};if(sv){body.amount=a;body.mode=PM;body.paid_on=$('#pd2').value||D.today;body.kind=PX.kind}
 const[ok,j]=await api(PX.k=='confirm'?'confirm':'pay',body);if(!ok){$('#pe').textContent=j.error||'Error';btn.disabled=0;btn.classList.remove('ld');return}
-mc();toast(sv?rs(a)+' mile · '+dmy(j.till)+' tak':'Seat confirm ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id);return}
+mc();toast(sv?rs(a)+' mile'+(j.till?' · '+dmy(j.till)+' tak':''):'Seat confirm ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id);return}
 const b=t.closest('[data-a]');if(!b)return;if(b.dataset.q&&!confirm(b.dataset.q))return;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api(b.dataset.a,{id:+b.dataset.id,ip:b.dataset.ip});if(!ok){toast(j.error||'Error',1);b.disabled=0;b.classList.remove('ld');return}
-toast({free:'Seat free ho gayi',resolve:'Complaint resolved ✓',undopay:'Payment undo ho gayi',unblock:'Unblock ho gaya',inform:'Update ho gaya ✓',remindtest:'Telegram check kijiye ✓'}[b.dataset.a]||'Done');rf(true)});
+toast({free:'Seat free ho gayi',resolve:'Complaint resolved ✓',undopay:'Payment undo ho gayi',unblock:'Unblock ho gaya',inform:'Update ho gaya ✓',remindtest:'Telegram check kijiye ✓',refund:'Refund credit lag gaya ✓'}[b.dataset.a]||'Done');rf(true)});
 $('#rs').onclick=async()=>{const b=$('#rs'),v=+$('#t').value,md=$('#md2').value;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api('book',{seat:$('#s').value,plan:v==3?'24h':v==2?'12h':'6h',slot:v,name:$('#n').value,phone:$('#p').value,address:$('#ad').value,amount:md?$('#am').value:0,mode:md});b.disabled=0;b.classList.remove('ld');
 if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p','ad'].forEach(i=>$('#'+i).value='');hintA();toast('Seat reserve ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id)};
