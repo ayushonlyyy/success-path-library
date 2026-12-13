@@ -349,8 +349,8 @@ export default {
           return J({ ok: true });
         }
         if (post && p === '/api/admin/remindtest') { // sirf test: ek seat ka reminder link Telegram par bhejta hai, database nahi badalta
-          const bk = await env.DB.prepare("SELECT id,seat,name,phone FROM bookings WHERE seat=? AND status='confirmed' ORDER BY id DESC").bind(+b.seat).first();
-          if (!bk) return J({ error: 'Is seat par confirmed booking nahi mili' }, 404);
+          const bk = await env.DB.prepare("SELECT id,seat,name,phone FROM bookings WHERE id=? AND status='confirmed'").bind(+b.id).first();
+          if (!bk) return J({ error: 'Booking nahi mili' }, 404);
           if (!env.SITE_URL) return J({ error: 'SITE_URL secret daaliye' }, 400);
           await tg(env, '🧪 TEST reminder\nSeat ' + bk.seat + ' ' + bk.name + '\n' + env.SITE_URL.replace(/\/$/, '') + '/w/' + bk.id + '.' + (await sign(env, 'w' + bk.id)));
           return J({ ok: true });
@@ -919,7 +919,7 @@ const fr=cf.filter(x=>x.seat<=PUBN).map(x=>({x,f:fs(x)})).sort((a,c)=>a.f.s-c.f.
 const G=[['due','Due ho gayi','var(--no)'],['soon','Jaldi due','#f59e0b'],['nr','Fees record nahi','#6b779d'],['ok','Sab theek','var(--ok)']];
 const sv=m=>(j.stats.find(s=>s.mode==m)||{}).s||0,tot=sv('cash')+sv('upi'),cnt=j.stats.reduce((a,s)=>a+s.c,0);
 let h='<div class=sm><div><b>'+rs(tot)+'</b><span>Is mahine ('+cnt+')</span></div><div><b>'+rs(sv('cash'))+'</b><span>Cash</span></div><div><b>'+rs(sv('upi'))+'</b><span>UPI</span></div></div>';
-G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div class=sh><i style="background:'+g[2]+'"></i>'+g[1]+' <em>'+l.length+'</em></div>'+l.map(({x,f},i)=>'<div class=fr><div class=it style="--d:'+Math.min(i,8)*.04+'s"><div class="sb '+f.c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class="m fs '+f.c+'">'+f.t+'</div>'+wst(x)+'<div class=m>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></div></div><div class=ac><button class="btn sm" data-pay='+x.id+' data-k=pay>Fees mili</button>'+(f.c=='due'?'<button class="btn g sm" data-a=inform data-id='+x.id+'>'+(x.inf_for==x.paid_till?'Safe hatao':'Owner ko bataya')+'</button>':'')+(f.c!='ok'?'<a class="btn g sm" target=_blank rel=noopener href="'+wa(x,f)+'">Reminder</a>':'')+'<button class="btn g sm" data-h='+x.id+'>History</button></div></div><div class=hist id=h'+x.id+(OPEN[x.id]?'':' hidden')+'>'+hist(x.id)+'</div></div>').join('')});
+G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div class=sh><i style="background:'+g[2]+'"></i>'+g[1]+' <em>'+l.length+'</em></div>'+l.map(({x,f},i)=>'<div class=fr><div class=it style="--d:'+Math.min(i,8)*.04+'s"><div class="sb '+f.c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class="m fs '+f.c+'">'+f.t+'</div>'+wst(x)+'<div class=m>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></div></div><div class=ac><button class="btn sm" data-pay='+x.id+' data-k=pay>Fees mili</button>'+(f.c=='due'?'<button class="btn g sm" data-a=inform data-id='+x.id+'>'+(x.inf_for==x.paid_till?'Safe hatao':'Owner ko bataya')+'</button>':'')+(f.c!='ok'?'<a class="btn g sm" target=_blank rel=noopener href="'+wa(x,f)+'">Reminder</a>':'')+(/demo/i.test(x.name)?'<button class="btn g sm" data-a=remindtest data-id='+x.id+'>🧪 Test</button>':'')+'<button class="btn g sm" data-h='+x.id+'>History</button></div></div><div class=hist id=h'+x.id+(OPEN[x.id]?'':' hidden')+'>'+hist(x.id)+'</div></div>').join('')});
 $('#fe').innerHTML=h+(fr.length?'':empty('💰','Abhi koi confirmed student nahi'));
 /* complaints + absent */
 $('#cp').innerHTML=j.complaints.map((c,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+(c.seat||'!')+'</div><div><b>'+E(c.category)+'</b>'+(c.status=='open'?'<span class=tag>open</span>':'')+'<div>'+E(c.message)+'</div><div class=m>'+E(c.name)+' · <a href="tel:'+E(c.phone)+'">'+E(c.phone)+'</a> · '+ago(c.created_at)+'</div></div>'+(c.status=='open'?'<button class="btn sm" data-a=resolve data-id='+c.id+'>Resolved</button>':'')+'</div>').join('')||empty('✨','Koi complaint nahi');
@@ -957,7 +957,7 @@ const[ok,j]=await api(PX.k=='confirm'?'confirm':'pay',body);if(!ok){$('#pe').tex
 mc();toast(sv?rs(a)+' mile · '+dmy(j.till)+' tak':'Seat confirm ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id);return}
 const b=t.closest('[data-a]');if(!b)return;if(b.dataset.q&&!confirm(b.dataset.q))return;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api(b.dataset.a,{id:+b.dataset.id,ip:b.dataset.ip});if(!ok){toast(j.error||'Error',1);b.disabled=0;b.classList.remove('ld');return}
-toast({free:'Seat free ho gayi',resolve:'Complaint resolved ✓',undopay:'Payment undo ho gayi',unblock:'Unblock ho gaya',inform:'Update ho gaya ✓'}[b.dataset.a]||'Done');rf(true)});
+toast({free:'Seat free ho gayi',resolve:'Complaint resolved ✓',undopay:'Payment undo ho gayi',unblock:'Unblock ho gaya',inform:'Update ho gaya ✓',remindtest:'Telegram check kijiye ✓'}[b.dataset.a]||'Done');rf(true)});
 $('#rs').onclick=async()=>{const b=$('#rs'),v=+$('#t').value,md=$('#md2').value;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api('book',{seat:$('#s').value,plan:v==3?'24h':v==2?'12h':'6h',slot:v,name:$('#n').value,phone:$('#p').value,address:$('#ad').value,amount:md?$('#am').value:0,mode:md});b.disabled=0;b.classList.remove('ld');
 if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p','ad'].forEach(i=>$('#'+i).value='');hintA();toast('Seat reserve ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id)};
