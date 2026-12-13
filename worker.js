@@ -960,7 +960,7 @@ body{background:var(--bg)}.w{max-width:760px}
 .tabs{position:sticky;top:66px;z-index:15;background:var(--bg);padding:8px 0;margin-top:12px}.tabs button{min-height:42px}
 #q{margin:0 0 10px;background:var(--cd);font-size:16px}
 .btn.sm{min-height:40px}.it .m a{display:inline-block;padding:4px 0}
-@media(max-width:519px){.it{flex-wrap:wrap}.it>.ac{flex-basis:100%;flex-direction:row;padding-left:58px}.ac .btn{flex:1}}
+@media(max-width:519px){.it{flex-wrap:wrap}.it>.ac{flex-basis:100%;flex-direction:row;flex-wrap:wrap;padding-left:58px}.ac .btn{flex:1 1 auto;min-width:0;padding-left:12px;padding-right:12px}}
 </style></head><body>
 <div id="boot" class="em" style="padding-top:30vh">Khul raha hai…</div>
 <div id="lg" class="w" hidden><div class="lgc"><img src="/logo.png" alt="The Success Path Library" width="260" height="150"><div class="cd" style="text-align:left"><h2 style="font-size:1.3rem">Admin login</h2><p class="mu" style="font-size:.9rem">Ek baar login kijiye, ye phone yaad rakhega.</p><label for="tk">Token</label><input id="tk" type="password" placeholder="Admin token" autocomplete="current-password"><div class="err" id="er"></div><button class="btn blk" id="go" style="margin-top:6px">Login</button></div></div></div>
@@ -1054,7 +1054,7 @@ const m2=$('#k2');if(m2)m2.hidden=!late;$$('#kseg button').forEach(b=>b.classLis
 let need,t;if(PX.kind=='bal'){need=bal;t='Sirf pichhla baaki jama hoga. Seat ki date nahi badlegi.'}
 else{need=bal+(b1-Math.min(cr,b1))+(PX.kind=='m2'?(PR[x.slots]||400):0);t=PX.kind=='m2'?'2 mahine: '+mn(x.paid_till)+' + '+mn(on)+'. Seat '+dmy(endM(on))+' tak.':'Fees '+dmy(on)+' se '+dmy(endM(on))+' tak chalegi (1 mahina)'}
 PX.need=need;if(set)$('#pa').value=need;$('#pv').textContent=t;pshort()}
-function pshort(){const a=Math.round(+$('#pa').value)||0,n=PX.need||0,e=$('#pv2');if(!e)return;e.textContent=a>0&&a<n?'Baaki rahega '+rs(n-a)+' (baad me jama kar sakte hain)':'';e.hidden=!e.textContent}
+function pshort(){const a=Math.round(+$('#pa').value)||0,n=PX.need||0,e=$('#pv2');if(!e)return;e.textContent=a>0&&a<n?'Baaki rahega '+rs(n-a)+' (baad me jama kar sakte hain)':(a>n&&n>0?'Dhyan do: fees '+rs(n)+' hai, aap '+rs(a)+' daal rahe hain. Receipt me poora '+rs(a)+' aayega.':'');e.hidden=!e.textContent}
 function pvw(){pcalc(0)}
 function openPay(id,k){const x=D.bookings.find(b=>b.id==id);if(!x)return;PX={id,k,kind:'m1'};PM='cash';const bal=+x.bal||0,cr=+x.credit||0,exp=x.paid_till&&x.paid_till<D.today;if(bal>0&&!exp)PX.kind='bal';
 mo('<h2>'+(k=='confirm'?'Confirm + fees':'Fees mili')+'</h2><div class=chips><span>Seat '+x.seat+'</span><span>'+E(x.name)+'</span><span>'+lb(x.slots)+'</span></div>'+
