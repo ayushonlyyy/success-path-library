@@ -6,7 +6,7 @@ const OWNER = 'Vicky Vibhav';
 const TOTAL = 34, PUBLIC = 34, PHONE = '919031723800'; // total 34 seats (1-34), sab website se book hoti hain
 const MAP = 'https://maps.app.goo.gl/vttMbw7NjjYGMciZ8?g_st=ac';
 // slots mask: 1 = subah (6h), 2 = dopahar (6h), 3 = 12 ghante (dono), 7 = 24 ghante (din-raat)
-const PRICE = { 1: 300, 2: 300, 3: 600, 7: 800 };   // monthly fees (30 din, advance)
+const PRICE = { 1: 300, 2: 300, 3: 600, 7: 800 };   // monthly fees (1 mahina)
 const OFFER = { 1: 300, 2: 300, 3: 600, 7: 700 };   // naye student ka pehla mahina (offer sirf 24 ghante plan par)
 const ACTIVE = "(status='confirmed' OR (status='pending' AND created_at>unixepoch()-86400))";
 const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
@@ -16,6 +16,8 @@ const label = (m) => (m === 7 ? '24 ghante (din-raat)' : m === 3 ? '12 ghante (6
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ ]/g, ' ').replace(/\s+/g, ' ').trim();
 const same = (a, b) => { a = norm(a); b = norm(b); if (!a || !b) return false; if (a === b) return true; const s = a.length < b.length ? a : b, l = s === a ? b : a; return s.length >= 3 && l.includes(s); };
 const istDate = (off) => new Date(Date.now() + 19800000 + off * 864e5).toISOString().slice(0, 10);
+// 1 mahina: 13 Dec -> 13 Jan (mahine ke aakhri din se zyada ho to us mahine ka aakhri din)
+const addMonth = (iso) => { const [y, m, d] = iso.split('-').map(Number), last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10); };
 const addDays = (iso, n) => new Date(Date.parse(iso) + n * 864e5).toISOString().slice(0, 10);
 const days = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
 const dmy = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
@@ -93,11 +95,11 @@ async function tg(env, text) {
   }).catch(() => {})));
 }
 
-// Fees record: 30 din ki fees, advance me. Agar fees pehle se chal rahi hai to naye 30 din uske baad se shuru hote hain.
+// Fees record: 1 mahine ki fees. Jis din payment date daali, usi din se 1 mahina (13 Dec -> 13 Jan).
 async function addPayment(env, bk, amount, mode, paidOn) {
   const on = isoOk(paidOn) && paidOn <= istDate(0) ? paidOn : istDate(0);
-  const start = bk.paid_till && bk.paid_till >= on ? addDays(bk.paid_till, 1) : on;
-  const till = addDays(start, 29);
+  const start = on;
+  const till = addMonth(on);
   const r = await env.DB.prepare('INSERT INTO payments(booking_id,seat,name,phone,slots,amount,mode,paid_on,valid_from,valid_till,rk) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
     .bind(bk.id, bk.seat, bk.name, bk.phone, bk.slots, amount, mode === 'upi' ? 'upi' : 'cash', on, start, till, rkey()).run();
   await env.DB.prepare('UPDATE bookings SET paid_till=? WHERE id=?').bind(till, bk.id).run();
@@ -177,7 +179,7 @@ async function complaint(b, env, ctx) {
 
 // Mahina poora hone ka WhatsApp message (student ke register number par).
 // {n} ki jagah student ka naam lagta hai. Meta template me bhi yahi text daalna hai ({{1}} = naam).
-const FEE_T = '🌸 नमस्ते {n} जी!\nआपका Success Path Library में एक महीना पूरा हो गया है। कृपया 7 दिनों के अंदर अपनी लाइब्रेरी फीस जमा कर दें, ताकि आपकी सीट owner की निगरानी में भी और वेबसाइट पर भी कन्फर्म रहे।\nअगर इस महीने किसी कारणवश फीस जमा करना संभव नहीं है, तो कृपया owner को सूचित करें। ऐसी स्थिति में आप अगले 2 महीने की फीस एक साथ जमा कर सकते हैं। आपकी सीट सुरक्षित रखी जाएगी।\n⚠️ ध्यान दें: 7 दिनों के अंदर न फीस जमा करने पर और न ही owner को सूचित करने पर आपकी सीट वेबसाइट पर 8वें दिन अपने आप खाली कर दी जाएगी। इसके बाद सीट किसी अन्य सदस्य को दी जा सकती है।\nकृपया समय पर फीस जमा करें।\nधन्यवाद! 🙏\nTeam Success Path Library';
+const FEE_T = '🌸 नमस्ते {n} जी!\nआपका Success Path Library में एक महीना पूरा हो गया है। कृपया 7 दिनों के अंदर अपनी लाइब्रेरी फीस जमा कर दें, ताकि आपकी सीट owner की निगरानी में भी और वेबसाइट पर भी कन्फर्म रहे।\nअगर इस महीने किसी कारणवश फीस जमा करना संभव नहीं है, तो कृपया owner को सूचित करें। आपकी सीट सुरक्षित रखी जाएगी।\n⚠️ ध्यान दें: 7 दिनों के अंदर न फीस जमा करने पर और न ही owner को सूचित करने पर आपकी सीट वेबसाइट पर 8वें दिन अपने आप खाली कर दी जाएगी। इसके बाद सीट किसी अन्य सदस्य को दी जा सकती है।\nकृपया समय पर फीस जमा करें।\nधन्यवाद! 🙏\nTeam Success Path Library';
 const feeMsg = (n) => FEE_T.replace('{n}', n);
 
 // WhatsApp Business Cloud API se seedha bhejna (secrets: WA_TOKEN, WA_PHONE_ID; optional WA_TEMPLATE, WA_LANG). Secrets na hon to null.
@@ -430,50 +432,65 @@ h1,h2,h3{line-height:1.15;letter-spacing:-.02em}.mu{color:var(--mu)}
 const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
   const c = document.createElement('canvas'), W = 1080, Ht = 1500, g = c.getContext('2d');
   c.width = W; c.height = Ht;
+  const BG = '#050608', WHITE = '#ffffff', SOFT = '#d6dbe8', LABEL = '#aab3c7', LINE = '#2c313d';
+  const SANS = 'system-ui, Roboto, Arial, sans-serif';
   const dt = (i) => i.split('-').reverse().join('/');
-  const T = (t, x, y, size, color, weight, align, max) => { g.font = (weight || 500) + ' ' + size + 'px system-ui, Roboto, sans-serif'; g.fillStyle = color; g.textAlign = align || 'left'; g.fillText(t, x, y, max); };
+  const T = (t, x, y, size, color, weight, align, max, style) => { g.font = (style || 'normal') + ' ' + (weight || 400) + ' ' + size + 'px ' + SANS; g.fillStyle = color; g.textAlign = align || 'left'; if (max) g.fillText(t, x, y, max); else g.fillText(t, x, y); };
+  const R = (x, y, w, h, r, fill, stroke, lw) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw || 2; g.stroke(); } };
   const words = (n) => {
     const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
     const t = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
     const two = (v) => (v < 20 ? a[v] : t[Math.floor(v / 10)] + (v % 10 ? ' ' + a[v % 10] : ''));
     return [n >= 1000 ? two(Math.floor(n / 1000)) + ' Thousand' : '', n % 1000 >= 100 ? a[Math.floor((n % 1000) / 100)] + ' Hundred' : '', two(n % 100)].filter(Boolean).join(' ');
   };
-  g.fillStyle = '#fff'; g.fillRect(0, 0, W, Ht);
-  // watermark
-  g.save(); g.globalAlpha = 0.05; g.translate(W / 2, Ht / 2); g.rotate(-0.5);
-  for (let y = -900; y <= 900; y += 120) T('SUCCESS PATH LIBRARY • ' + d.no + ' • SUCCESS PATH LIBRARY', 0, y, 34, '#0b2860', 800, 'center');
+  g.fillStyle = BG; g.fillRect(0, 0, W, Ht);
+  // upar ki rangeen lehar
+  g.save(); g.beginPath(); g.rect(0, 0, W, 360); g.clip();
+  const gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#1d4ed8'); gr.addColorStop(0.35, '#3b82f6'); gr.addColorStop(0.62, '#f97316'); gr.addColorStop(1, '#fbbf24');
+  g.fillStyle = gr; g.beginPath(); g.moveTo(0, 360); g.bezierCurveTo(0, 200, 160, 120, 330, 160); g.bezierCurveTo(520, 205, 560, 40, 740, 50); g.bezierCurveTo(900, 58, 1000, 150, W, 175); g.lineTo(W, 0); g.lineTo(0, 0); g.closePath(); g.fill();
+  const fd = g.createLinearGradient(0, 0, 0, 360); fd.addColorStop(0, 'rgba(5,6,8,0.3)'); fd.addColorStop(0.5, 'rgba(5,6,8,0)'); fd.addColorStop(1, 'rgba(5,6,8,0)');
+  g.fillStyle = fd; g.fillRect(0, 0, W, 360);
+  g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 360); g.bezierCurveTo(0, 200, 160, 120, 330, 160); g.bezierCurveTo(520, 205, 560, 40, 740, 50); g.bezierCurveTo(900, 58, 1000, 150, W, 175); g.stroke();
   g.restore();
-  g.fillStyle = '#0b2860'; g.fillRect(0, 0, W, 250); g.fillStyle = '#fbb117'; g.fillRect(0, 250, W, 12);
-  g.fillStyle = '#fff'; g.fillRect(56, 55, 140, 140);
-  if (logo && logo.naturalWidth) { const k = Math.min(124 / logo.naturalWidth, 124 / logo.naturalHeight), w = logo.naturalWidth * k, h = logo.naturalHeight * k; g.drawImage(logo, 126 - w / 2, 125 - h / 2, w, h); }
-  T('The Success Path Library', 230, 108, 52, '#fff', 800, 'left', 800);
-  T('Kothi Chowk, Belsand, Sitamarhi', 230, 157, 32, '#cfd9f5');
-  T('+91 90317 23800', 230, 200, 32, '#cfd9f5');
-  T('FEE RECEIPT', 60, 345, 46, '#0b2860', 800);
-  T('Receipt No: ' + d.no, W - 60, 322, 30, '#0e1938', 700, 'right');
-  T('Date: ' + dt(d.on), W - 60, 366, 30, '#5a6590', 500, 'right');
-  let y = 440;
-  [['Student ka naam', d.name], ['Mobile', d.phone], ['Seat number', String(d.seat)], ['Timing', d.plan], ['Validity', dt(d.from) + ' se ' + dt(d.till)], ['Payment mode', d.mode]].forEach(([k, v]) => {
-    T(k, 60, y, 32, '#5a6590'); T(v, W - 60, y, 34, '#0e1938', 700, 'right', 640);
-    g.fillStyle = '#e1e7f5'; g.fillRect(60, y + 28, W - 120, 2); y += 82;
-  });
-  g.fillStyle = '#f3f6fc'; g.fillRect(60, 920, W - 120, 170); g.fillStyle = '#fbb117'; g.fillRect(60, 920, 12, 170);
-  T('Amount received', 105, 985, 32, '#5a6590');
-  T('Rupees ' + words(d.amount) + ' only', 105, 1045, 28, '#0e1938', 600, 'left', 560);
-  T('₹' + d.amount.toLocaleString('en-IN'), W - 95, 1032, 76, '#0b2860', 800, 'right');
-  g.strokeStyle = '#16a34a'; g.lineWidth = 6; g.strokeRect(60, 1140, 200, 80); T('PAID', 160, 1196, 48, '#16a34a', 800, 'center');
+  const fb = g.createLinearGradient(0, 300, 0, 420); fb.addColorStop(0, 'rgba(5,6,8,0)'); fb.addColorStop(1, BG); g.fillStyle = fb; g.fillRect(0, 300, W, 120);
+  // logo + no
+  g.beginPath(); g.arc(130, 440, 52, 0, 7); g.fillStyle = WHITE; g.fill();
+  if (logo && logo.naturalWidth) { const k = Math.min(78 / logo.naturalWidth, 78 / logo.naturalHeight), w = logo.naturalWidth * k, h = logo.naturalHeight * k; g.drawImage(logo, 130 - w / 2, 440 - h / 2, w, h); }
+  T('RECEIPT NO.', W - 80, 418, 20, LABEL, 700, 'right'); T(d.no, W - 80, 458, 32, WHITE, 800, 'right');
+  T('FEE RECEIPT', 74, 620, 118, WHITE, 800, 'left', W - 140);
+  // teen column
+  const L = (k, x, y, al) => T(k, x, y, 20, LABEL, 700, al);
+  L('FROM', 80, 720); T('The Success Path Library', 80, 766, 30, WHITE, 800, 'left', 330);
+  T('Kothi Chowk, Belsand', 80, 806, 25, SOFT); T('Sitamarhi, Bihar', 80, 842, 25, SOFT); T('+91 90317 23800', 80, 878, 25, SOFT);
+  L('RECEIVED FROM', 440, 720); T(d.name, 440, 766, 30, WHITE, 800, 'left', 300);
+  T('Mobile: ' + (d.phone || '-'), 440, 806, 25, SOFT); T('Seat no: ' + d.seat, 440, 842, 25, SOFT, 400, 'left', 300); T(d.plan, 440, 878, 25, SOFT, 400, 'left', 300);
+  L('ISSUED', W - 80, 720, 'right'); T(dt(d.on), W - 80, 766, 30, WHITE, 800, 'right');
+  L('VALID TILL', W - 80, 826, 'right'); T(dt(d.till), W - 80, 872, 30, WHITE, 800, 'right');
+  // table
+  L('DESCRIPTION', 80, 968); L('VALID PERIOD', 540, 968); L('AMOUNT', W - 80, 968, 'right');
+  g.fillStyle = LINE; g.fillRect(80, 988, W - 160, 2);
+  T('Library fee (1 month)', 80, 1046, 30, WHITE, 700, 'left', 480); T(dt(d.from) + ' - ' + dt(d.till), 540, 1046, 26, WHITE, 600, 'left', 320); T('₹' + d.amount.toLocaleString('en-IN'), W - 80, 1046, 30, WHITE, 800, 'right');
+  g.fillStyle = LINE; g.fillRect(80, 1078, W - 160, 2);
+  // total
+  L('AMOUNT IN WORDS', 80, 1140); T('Rupees ' + words(d.amount) + ' only', 80, 1184, 27, WHITE, 600, 'left', 470);
+  L('TOTAL PAID', W - 80, 1140, 'right'); T('₹' + d.amount.toLocaleString('en-IN'), W - 80, 1214, 72, WHITE, 800, 'right');
+  g.fillStyle = LINE; g.fillRect(80, 1256, W - 160, 2);
+  // payment
+  L('PAYMENT DETAILS', 80, 1306); T('Mode: ' + String(d.mode || '').toUpperCase(), 80, 1348, 27, WHITE, 600);
+  R(80, 1374, 130, 52, 26, null, '#34d399', 3); T('PAID', 145, 1411, 28, '#34d399', 800, 'center');
+  // QR
   if (window.qrcode) {
     const q = window.qrcode(0, 'M'); q.addData(url); q.make();
-    const n = q.getModuleCount(), z = Math.floor(220 / n), x0 = 420, y0 = 1125;
-    g.fillStyle = '#000';
+    const n = q.getModuleCount(), z = Math.floor(128 / n), s = n * z, x0 = 440, y0 = 1288;
+    R(x0 - 10, y0 - 10, s + 20, s + 20, 10, WHITE); g.fillStyle = '#000';
     for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) g.fillRect(x0 + k * z, y0 + r * z, z, z);
-    T('Scan karke verify karein', x0 + (n * z) / 2, 1375, 24, '#5a6590', 500, 'center');
+    T('Scan to verify', x0 + s / 2, y0 + s + 36, 20, LABEL, 600, 'center');
   }
-  T(owner, W - 60, 1220, 40, '#0b2860', 800, 'right');
-  g.fillStyle = '#0e1938'; g.fillRect(W - 340, 1240, 280, 2);
-  T('Owner', W - 60, 1280, 28, '#5a6590', 500, 'right');
-  T('Verify: ' + url, W / 2, 1425, 24, '#0e1938', 600, 'center', W - 80);
-  T('Computer generated receipt. Asli hone ki jaanch upar diye link se karein.', W / 2, 1465, 22, '#5a6590', 500, 'center');
+  // sign
+  T(owner, W - 80, 1360, 36, WHITE, 800, 'right', 330, 'italic');
+  g.fillStyle = SOFT; g.fillRect(W - 380, 1376, 300, 2);
+  T('Owner', W - 80, 1412, 22, LABEL, 600, 'right');
+  T('Computer generated receipt  •  Verify: ' + url, W / 2, 1482, 18, LABEL, 500, 'center', W - 140);
   return c;
 }`;
 const QRJS = '<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" defer></script>';
@@ -680,7 +697,7 @@ input,select,textarea{font-size:16px}
 <div class="ps"><h3>Plan ke hisaab se seats</h3><table><thead><tr><th>Plan</th><th>Khali</th><th>Booked</th></tr></thead><tbody id="pst"></tbody></table><p class="mu">Booked me pending request bhi judi hain.</p></div></div>
 <div class="cd hall rv" style="--rd:.1s"><div class="tp">LIBRARY HALL</div><div id="map" class="wv"><div class="sk"></div></div><div class="door">ENTRY</div></div></div></section>
 
-<section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Fees advance me aur 30 din ke liye hoti hai. Koi hidden charge nahi.</p>
+<section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Fees advance me aur 1 mahine ke liye hoti hai. Koi hidden charge nahi.</p>
 <div class="ofb">${I.sparkle}<span>New Join Offer: naye students ko pehle mahine 24 ghante sirf ₹${OFFER[7]}</span></div>
 <div class="pg"><div class="cd pc rv"><h3>6 ghante</h3><p class="mu">Subah ya dopahar – jo suit kare</p><div class="pr">₹${PRICE[1]} <small>/ mahina</small></div><ul><li>6 AM–12 PM ya 12 PM–6 PM</li><li>WiFi aur shaant mahaul</li><li>Mobile charging point</li></ul><button class="btn g blk" data-plan="0">6 ghante chunein</button></div>
 <div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹${PRICE[3]} <small>/ mahina</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Absent batane ki suvidha</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><button class="btn gold blk" data-plan="2">12 ghante chunein</button></div>
@@ -760,7 +777,7 @@ const OKSVG='<div class="ok"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r=
 function pk(n){const s=st(n);
 if(s!='free'){const nm={free:'Free',pend:'Pending – owner approval baaki',busy:'Occupied',part:'Aadha booked'};const ls=SL.map((x,i)=>'<div class=it2><span>'+x+'</span><b class="'+ss(n,i)+'c">'+nm[ss(n,i)]+'</b></div>').join('');
 return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 12px">'+(s=='pend'?'Is time ke liye request pending hai. Owner approve karenge tab hi ye occupied hogi.':s=='busy'?'Ye seat is time ke liye occupied hai. Koi aur seat dekhiye.':'Is seat ke kuch time booked ya pending hain. Ek time chuniye ya koi aur seat dekhiye.')+'</p>'+ls+'<button class="btn blk" style="margin-top:16px" data-cl>Theek hai</button>')}
-op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span'+(sel==3?' class=g':'')+'>🕒 '+tlabel()+'</span><span'+(sel==3?' class=g':'')+'>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><label for=adr>Address</label><input id=adr placeholder="Gaon / mohalla, post, district" autocomplete=street-address maxlength=150>'+(OF[sel]!=PR[sel]?'<div class=sheetof>New join offer: naye students ko pehla mahina sirf ₹'+OF[sel]+' (uske baad ₹'+PR[sel]+'/mahina). Fees advance me, 30 din ke liye.</div>':'<p class=mu style="font-size:.82rem;margin-top:12px">Fees advance me, 30 din ke liye.</p>')+'<div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
+op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span'+(sel==3?' class=g':'')+'>🕒 '+tlabel()+'</span><span'+(sel==3?' class=g':'')+'>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><label for=adr>Address</label><input id=adr placeholder="Gaon / mohalla, post, district" autocomplete=street-address maxlength=150>'+(OF[sel]!=PR[sel]?'<div class=sheetof>New join offer: naye students ko pehla mahina sirf ₹'+OF[sel]+' (uske baad ₹'+PR[sel]+'/mahina). Fees advance me, 1 mahine ke liye.</div>':'<p class=mu style="font-size:.82rem;margin-top:12px">Fees advance me, 1 mahine ke liye.</p>')+'<div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
 async function post(u,d){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(d)});let j={};try{j=await r.json()}catch(e){}return[r.ok,j]}
 function busy(b,on){b.disabled=on;b.classList.toggle('ld',on)}
 document.addEventListener('click',async e=>{const b=e.target.closest('#sb');if(!b)return;const f=b.dataset.f;f=='c'?await cs(b):await bs(b)});
@@ -935,7 +952,7 @@ $('#rf').textContent='Last update: '+new Date().toLocaleTimeString('en-IN',{hour
 function mo(h){$('#md').innerHTML=h;$('#ov').classList.add('on');$('#md').classList.add('on');document.body.classList.add('lock')}
 function mc(){$('#ov').classList.remove('on');$('#md').classList.remove('on');document.body.classList.remove('lock')}
 $('#ov').onclick=mc;addEventListener('keydown',e=>{if(e.key=='Escape')mc()});
-function pvw(){const x=D.bookings.find(b=>b.id==PX.id),on=$('#pd2').value||D.today,t=x.paid_till,s=t&&t>=on?addD(t,1):on;$('#pv').textContent='Fees '+dmy(s)+' se '+dmy(addD(s,29))+' tak chalegi (30 din)'}
+function pvw(){const x=D.bookings.find(b=>b.id==PX.id),on=$('#pd2').value||D.today,s=on,e=(()=>{const[y,m,d]=on.split('-').map(Number),l=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d,l))).toISOString().slice(0,10)})();$('#pv').textContent='Fees '+dmy(s)+' se '+dmy(e)+' tak chalegi (1 mahina)'}
 function openPay(id,k){const x=D.bookings.find(b=>b.id==id);if(!x)return;const first=!x.paid_till,off=first&&x.offer&&OF[x.slots]!=PR[x.slots],a=(off?OF:PR)[x.slots]||300;PX={id,k};PM='cash';
 mo('<h2>'+(k=='confirm'?'Confirm + fees':'Fees mili')+'</h2><div class=chips><span>Seat '+x.seat+'</span><span>'+E(x.name)+'</span><span>'+lb(x.slots)+'</span></div>'+
 '<label for=pa>Kitne rupaye mile (₹)</label><input id=pa type=number inputmode=numeric value='+a+' min=1>'+(off?'<div class=hint>New join offer laga hai (pehla mahina). Standard fees '+rs(PR[x.slots])+'.</div>':'')+
