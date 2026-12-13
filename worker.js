@@ -348,6 +348,13 @@ export default {
           await env.DB.prepare('UPDATE bookings SET paid_till=? WHERE id=?').bind((t2 && t2.t) || null, pay.booking_id).run();
           return J({ ok: true });
         }
+        if (post && p === '/api/admin/remindtest') { // sirf test: ek seat ka reminder link Telegram par bhejta hai, database nahi badalta
+          const bk = await env.DB.prepare("SELECT id,seat,name,phone FROM bookings WHERE seat=? AND status='confirmed' ORDER BY id DESC").bind(+b.seat).first();
+          if (!bk) return J({ error: 'Is seat par confirmed booking nahi mili' }, 404);
+          if (!env.SITE_URL) return J({ error: 'SITE_URL secret daaliye' }, 400);
+          await tg(env, '🧪 TEST reminder\nSeat ' + bk.seat + ' ' + bk.name + '\n' + env.SITE_URL.replace(/\/$/, '') + '/w/' + bk.id + '.' + (await sign(env, 'w' + bk.id)));
+          return J({ ok: true });
+        }
         if (post && p === '/api/admin/inform') await env.DB.prepare('UPDATE bookings SET inf_for=CASE WHEN inf_for=paid_till THEN NULL ELSE paid_till END WHERE id=?').bind(+b.id).run();
         if (post && p === '/api/admin/free') await env.DB.prepare('DELETE FROM bookings WHERE id=?').bind(+b.id).run();
         if (post && p === '/api/admin/resolve') await env.DB.prepare("UPDATE complaints SET status='resolved' WHERE id=?").bind(+b.id).run();
