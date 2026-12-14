@@ -15,3 +15,8 @@ Roz subah cron chalta hai: mahina poora hone ke agle din student ko message. 7 d
 - Late hone par "2 mahine" chun sakte hain (pichhla + naya mahina). Receipt me mahino ke naam aate hain.
 - Refund tab: 12 ghante me 1-5 din, 24 ghante me 1-7 din absent par. Paisa wapas nahi hota, agli fees me se katta hai. Ek baar lene ke baad 2 mahine nahi.
 - Naye tables (cycles, pay_alloc) aur columns pehli request par khud ban jate hain.
+
+## Absent record, payment history, photo
+- Absent record 1 mahine tak admin me dikhta hai; uske baad cron (roz 8:00 IST) auto delete karta hai. Refund ginti `cycles.abs_n` me safe rehti hai.
+- Payment history 6 mahine baad auto delete (sirf poori chukayi hui). Baaki wali fees/payment delete nahi hoti.
+- Library photo: `assets/library.jpg` (ya .png/.webp/.jpeg) rakho. Photo na ho to frame chhupa rehta hai.

@@ -49,7 +49,8 @@ function ensure(env) {
       catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; }
     }
     // fees ke mahine (cycle) aur har payment ka hissa: partial payment, 2 mahine ek saath, refund isi par chalte hain
-    await env.DB.prepare('CREATE TABLE IF NOT EXISTS cycles(id INTEGER PRIMARY KEY AUTOINCREMENT,booking_id INTEGER NOT NULL,start TEXT NOT NULL,till TEXT NOT NULL,label TEXT,base INTEGER NOT NULL,due INTEGER NOT NULL,pay_id INTEGER,missed INTEGER DEFAULT 0,refunded INTEGER DEFAULT 0)').run();
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS cycles(id INTEGER PRIMARY KEY AUTOINCREMENT,booking_id INTEGER NOT NULL,start TEXT NOT NULL,till TEXT NOT NULL,label TEXT,base INTEGER NOT NULL,due INTEGER NOT NULL,pay_id INTEGER,missed INTEGER DEFAULT 0,refunded INTEGER DEFAULT 0,abs_n INTEGER DEFAULT 0)').run();
+    try { await env.DB.prepare('ALTER TABLE cycles ADD COLUMN abs_n INTEGER DEFAULT 0').run(); } catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; }
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS pay_alloc(id INTEGER PRIMARY KEY AUTOINCREMENT,payment_id INTEGER NOT NULL,cycle_id INTEGER NOT NULL,amount INTEGER NOT NULL)').run();
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS hits(ip TEXT PRIMARY KEY,n INTEGER,start INTEGER,until INTEGER DEFAULT 0)').run();
   })().catch((e) => { ready = null; throw e; });
@@ -169,7 +170,7 @@ async function rdata(env, x, key) {
 // Absent refund: sirf 12 ghante (max 5 din) aur 24 ghante (max 7 din). Paisa wapas nahi, agle mahine ki fees me se katta hai.
 // Refund lene ke baad agle 2 mahine nahi. Isse zyada din absent to koi refund nahi.
 async function refundList(env, today) {
-  const rows = (await env.DB.prepare("SELECT c.id cid,c.start,c.till,c.base,c.due,b.seat,b.name,b.slots,b.ref_on,(SELECT COALESCE(SUM(a.amount),0) FROM pay_alloc a WHERE a.cycle_id=c.id) paid,(SELECT COUNT(*) FROM absences x WHERE x.seat=b.seat AND x.date>=c.start AND x.date<c.till) n FROM cycles c JOIN bookings b ON b.id=c.booking_id WHERE b.status='confirmed' AND (b.slots&3)=3 AND c.refunded=0 AND c.missed=0 AND c.till<=? AND c.till>=? ORDER BY c.till DESC").bind(today, addDays(today, -60)).all()).results;
+  const rows = (await env.DB.prepare("SELECT c.id cid,c.start,c.till,c.base,c.due,b.seat,b.name,b.slots,b.ref_on,(SELECT COALESCE(SUM(a.amount),0) FROM pay_alloc a WHERE a.cycle_id=c.id) paid,MAX(COALESCE(c.abs_n,0),(SELECT COUNT(*) FROM absences x WHERE x.seat=b.seat AND x.date>=c.start AND x.date<c.till)) n FROM cycles c JOIN bookings b ON b.id=c.booking_id WHERE b.status='confirmed' AND (b.slots&3)=3 AND c.refunded=0 AND c.missed=0 AND c.till<=? AND c.till>=? ORDER BY c.till DESC").bind(today, addDays(today, -60)).all()).results;
   return rows.filter((r) => r.n > 0).map((r) => {
     const max = r.slots === 7 ? 7 : 5, cool = r.ref_on ? addMonth(addMonth(r.ref_on)) : null;
     const st = r.n > max ? 'over' : cool && today < cool ? 'cool' : r.paid < r.due ? 'unpaid' : 'ok';
@@ -210,11 +211,23 @@ async function book(b, env, ctx, admin) {
 }
 
 // Absent: sirf confirmed 12 ghante / 24 ghante wale students. Naam + seat number match hona chahiye.
+// Roz safai: absent record 1 mahine baad, payment history (receipt) 6 mahine baad apne aap delete.
+// Jis mahine ki fees ka kuch paisa abhi baaki hai (due), uska record delete nahi hota.
+const subMonths = (iso, n) => { const [y, m, d] = iso.split('-').map(Number), t = new Date(Date.UTC(y, m - 1 - n, 1)), last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate(); return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), Math.min(d, last))).toISOString().slice(0, 10); };
+async function cleanup(env) {
+  await ensure(env);
+  const today = istDate(0), absCut = addDays(today, -31), payCut = subMonths(today, 6);
+  await env.DB.prepare('DELETE FROM absences WHERE date<?').bind(absCut).run();
+  // pehle poori tarah chukaye hue purane mahine hatao, phir unke bachhe hue allocs, phir purani payments
+  await env.DB.prepare('DELETE FROM cycles WHERE till<? AND COALESCE((SELECT SUM(a.amount) FROM pay_alloc a WHERE a.cycle_id=cycles.id),0)>=due').bind(payCut).run();
+  await env.DB.prepare('DELETE FROM pay_alloc WHERE cycle_id NOT IN (SELECT id FROM cycles)').run();
+  await env.DB.prepare('DELETE FROM payments WHERE paid_on<? AND id NOT IN (SELECT payment_id FROM pay_alloc)').bind(payCut).run();
+}
 async function absent(b, env, ctx) {
   const seat = +b.seat, off = +b.day === 1 ? 1 : 0, name = String(b.name || '').trim().slice(0, 60);
   if (!(seat >= 1 && seat <= TOTAL)) return J({ error: 'Seat number galat hai' }, 400);
   if (name.length < 2) return J({ error: 'Apna naam likhiye' }, 400);
-  const rows = (await env.DB.prepare("SELECT name,slots FROM bookings WHERE seat=? AND status='confirmed'").bind(seat).all()).results;
+  const rows = (await env.DB.prepare("SELECT id,name,slots FROM bookings WHERE seat=? AND status='confirmed'").bind(seat).all()).results;
   if (!rows.length) {
     const pn = await env.DB.prepare("SELECT 1 FROM bookings WHERE seat=? AND status='pending' AND created_at>unixepoch()-86400").bind(seat).first();
     return J({ error: pn ? 'Is seat ki booking abhi confirm nahi hui. Owner se baat kijiye.' : 'Is seat par koi booking nahi mili. Seat number check kijiye.' }, 404);
@@ -227,6 +240,7 @@ async function absent(b, env, ctx) {
   const dup = await env.DB.prepare('SELECT 1 FROM absences WHERE seat=? AND date=?').bind(seat, date).first();
   if (dup) return J({ error: 'Is seat ka absent ' + dlabel(date, off) + ' ke liye pehle se mark hai' }, 409);
   await env.DB.prepare('INSERT INTO absences(seat,name,slots,date) VALUES(?,?,?,?)').bind(seat, hit.name, hit.slots, date).run();
+  await env.DB.prepare("UPDATE cycles SET abs_n=COALESCE(abs_n,0)+1 WHERE id=(SELECT c.id FROM cycles c WHERE c.booking_id=? AND c.missed=0 AND c.start<=? AND c.till>? ORDER BY c.id DESC LIMIT 1)").bind(hit.id, date, date).run();
   ctx.waitUntil(tg(env, '🚫 Seat ' + seat + ' absent hai\nNaam: ' + hit.name + '\nTiming: ' + label(hit.slots) + '\nDin: ' + dlabel(date, off)));
   return J({ ok: true, seat, date: dlabel(date, off) });
 }
@@ -307,7 +321,7 @@ async function dailyDue(env) {
 }
 
 export default {
-  async scheduled(ev, env, ctx) { ctx.waitUntil(dailyDue(env).catch(() => {}).then(() => monthly(env)).catch(() => {})); },
+  async scheduled(ev, env, ctx) { ctx.waitUntil(dailyDue(env).catch(() => {}).then(() => monthly(env)).catch(() => {}).then(() => cleanup(env)).catch(() => {})); },
   async fetch(req, env, ctx) {
     const p = new URL(req.url).pathname, post = req.method === 'POST';
     if (p === '/') {
@@ -376,7 +390,7 @@ export default {
             bookings: (await env.DB.prepare('SELECT b.*,COALESCE((SELECT SUM(c.due) FROM cycles c WHERE c.booking_id=b.id),0)-COALESCE((SELECT SUM(a.amount) FROM pay_alloc a JOIN cycles c ON c.id=a.cycle_id WHERE c.booking_id=b.id),0) AS bal FROM bookings b WHERE ' + ACTIVE.replace(/status/g, 'b.status').replace(/created_at/g, 'b.created_at') + ' ORDER BY b.seat').all()).results,
             refunds: await refundList(env, today),
             complaints: (await env.DB.prepare("SELECT * FROM complaints ORDER BY (status='open') DESC, id DESC LIMIT 50").all()).results,
-            absences: (await env.DB.prepare('SELECT * FROM absences WHERE date>=? ORDER BY date, id DESC LIMIT 60').bind(today).all()).results,
+            absences: (await env.DB.prepare('SELECT * FROM absences WHERE date>=? ORDER BY date DESC, id DESC LIMIT 400').bind(addDays(today, -31)).all()).results,
             payments: (await env.DB.prepare('SELECT p.*,(SELECT group_concat(c.label,\', \') FROM pay_alloc a JOIN cycles c ON c.id=a.cycle_id WHERE a.payment_id=p.id) AS months FROM payments p ORDER BY p.id DESC LIMIT 500').all()).results,
             stats: (await env.DB.prepare('SELECT mode, SUM(amount) s, COUNT(*) c FROM payments WHERE paid_on>=? GROUP BY mode').bind(today.slice(0, 7) + '-01').all()).results,
           });
@@ -666,6 +680,17 @@ nav .btn{padding:10px 14px;font-size:.85rem;white-space:nowrap}@media(max-width:
 .ps table{width:100%;border-collapse:collapse;font-size:.9rem}.ps th{text-align:right;font-size:.75rem;color:var(--mu);font-weight:700;padding:4px 6px}.ps th:first-child{text-align:left}
 .ps td{padding:8px 6px;border-top:1px solid var(--bd);text-align:right;font-weight:800;font-variant-numeric:tabular-nums}.ps td:first-child{text-align:left;font-weight:600}.ps td small{display:block;font-weight:500;font-size:.72rem;color:var(--mu)}
 .ps .pf{color:var(--ok)}.ps .pb{color:var(--no)}.ps p{font-size:.75rem;margin-top:8px}
+/* photo frame + absent notice */
+.pc li.rfx{color:var(--ok);font-weight:700}
+.anote{display:grid;gap:4px;margin:20px 0 0;padding:16px 18px;text-decoration:none;border-radius:14px;background:#fff7e0;border:1.5px solid #f4c64d;color:#5b4300;box-sizing:border-box}
+.anote,.anote:hover{text-decoration:none}.anote b{font-size:1.02rem;color:#3d2c00}.anote span{font-size:.93rem;line-height:1.45}.anote i{font-style:normal;font-weight:800;color:var(--navy,#0b2860);font-size:.93rem}
+@media(min-width:720px){.anote{grid-template-columns:auto 1fr auto;align-items:center;gap:6px 16px}}
+#photo{margin-top:20px;padding:0}.pc.hi li.rfx,.pc.gl li.rfx{color:#ffd36a}
+.pfr{max-width:860px;margin:0 auto;padding:12px 12px 10px;background:var(--cd);border:1px solid var(--bd);border-radius:18px;box-shadow:0 22px 50px -28px #0b286088}
+.pin{position:relative;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#e8edf8;outline:3px solid #fbb11755;outline-offset:-3px}
+.pin img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
+.shd{position:absolute;inset:0;z-index:2}
+.pcap{text-align:center;font-weight:700;font-size:.9rem;color:var(--mu);padding:10px 0 2px;letter-spacing:.04em;text-transform:uppercase}
 /* stats */
 .st{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:-46px;position:relative;z-index:2}
 .st div{background:var(--cd);border:1px solid var(--bd);border-radius:20px;padding:16px 8px;text-align:center;box-shadow:var(--sh)}
@@ -778,6 +803,8 @@ input,select,textarea{font-size:16px}
 
 <main class="w" id="main">
 <div class="st rv"><div><b>34</b><span>Total seats</span></div><div><b>₹400</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
+<a class="anote" href="#absent"><b>📢 Absent lagana hai?</b><span>12 aur 24 ghante wale students yahan dabakar absent bataiye. Absent par refund bhi milta hai (2 mahine me 1 baar).</span><i>Absent lagayein →</i></a>
+<section id="photo" hidden><div class="pfr" oncontextmenu="return false"><div class="pin"><img id="lpic" alt="Belsand Best Library" draggable="false"><div class="shd"></div></div><div class="pcap">Belsand Best Library</div></div></section>
 <div class="qa"><a class="cd rv" href="#absent">${I.clock}<b>Absent batayein</b></a><a class="cd rv" style="--rd:.08s" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
 <section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Library hall me total 34 seats hain (seat 1 se 34).</p>
@@ -791,10 +818,10 @@ input,select,textarea{font-size:16px}
 <section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Fees advance me aur 1 mahine ke liye hoti hai. Koi hidden charge nahi.</p>
 <div class="ofb">${I.sparkle}<span>New Join Offer: naye students ko pehle mahine 24 ghante sirf ₹${OFFER[7]}</span></div>
 <div class="pg"><div class="cd pc rv"><h3>6 ghante</h3><p class="mu">Subah ya dopahar – jo suit kare</p><div class="pr">₹${PRICE[1]} <small>/ mahina</small></div><ul><li>6 AM–12 PM ya 12 PM–6 PM</li><li>WiFi aur shaant mahaul</li><li>Mobile charging point</li></ul><button class="btn g blk" data-plan="0">6 ghante chunein</button></div>
-<div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹${PRICE[3]} <small>/ mahina</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Absent batane ki suvidha</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><button class="btn gold blk" data-plan="2">12 ghante chunein</button></div>
-<div class="cd pc gl rv" style="--rd:.2s"><span class="tag2">Best value</span><h3>24 ghante</h3><p class="mu">Din-raat, poora samay aapka</p><div class="pr">₹${PRICE[7]} <small>/ mahina</small></div><ul><li>Poore din-raat seat ka use</li><li>Sabse kam rate (≈ ₹33 / ghanta)</li><li>Absent batane ki suvidha</li><li>Padhai ya seat ki dikkat me owner ka support</li><li>Zarurat par kabhi bhi seat swap ho sakta hai</li><li>Din-raat kabhi bhi aana-jana</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><div class="of">NEW JOIN OFFER: pehla mahina sirf ₹${OFFER[7]}</div><button class="btn blk navy" data-plan="3">24 ghante chunein</button></div></div></section>
+<div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹${PRICE[3]} <small>/ mahina</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Absent batane ki suvidha</li><li class="rfx">Absent par refund: 1 se 5 din ka paisa agli fees me se kat jata hai</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><button class="btn gold blk" data-plan="2">12 ghante chunein</button></div>
+<div class="cd pc gl rv" style="--rd:.2s"><span class="tag2">Best value</span><h3>24 ghante</h3><p class="mu">Din-raat, poora samay aapka</p><div class="pr">₹${PRICE[7]} <small>/ mahina</small></div><ul><li>Poore din-raat seat ka use</li><li>Sabse kam rate (≈ ₹33 / ghanta)</li><li>Absent batane ki suvidha</li><li class="rfx">Absent par refund: 1 se 7 din ka paisa agli fees me se kat jata hai</li><li>Padhai ya seat ki dikkat me owner ka support</li><li>Zarurat par kabhi bhi seat swap ho sakta hai</li><li>Din-raat kabhi bhi aana-jana</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><div class="of">NEW JOIN OFFER: pehla mahina sirf ₹${OFFER[7]}</div><button class="btn blk navy" data-plan="3">24 ghante chunein</button></div></div></section>
 
-<section id="absent"><span class="ey rv">Absent</span><h2 class="sh2 rv">Aaj nahi aa rahe? Bata dijiye</h2><p class="sd rv">Ye option sirf <b>12 ghante</b> aur <b>24 ghante</b> wale students ke liye hai. Naam aur seat number likhiye, owner ko turant message chala jayega.</p>
+<section id="absent"><span class="ey rv">Absent</span><h2 class="sh2 rv">Aaj nahi aa rahe? Bata dijiye</h2><p class="sd rv">Ye option sirf <b>12 ghante</b> aur <b>24 ghante</b> wale students ke liye hai. Naam aur seat number likhiye, owner ko turant message chala jayega. Absent ka record 1 mahine tak rehta hai. 12 ghante me 1 se 5 din aur 24 ghante me 1 se 7 din absent par us din ka paisa agli fees me se kat jata hai. <b>12 ghante me 5 din aur 24 ghante me 7 din se zyada absent par ye feature kaam nahi karega.</b> Ye refund <b>2 mahine me sirf ek baar</b> milta hai.</p>
 <div class="cd ab rv"><div class="gr2"><div><label for="an">Aapka naam</label><input id="an" placeholder="Booking wala naam" autocomplete="name" maxlength="60"></div><div><label for="as">Seat number</label><input id="as" placeholder="Jaise: 12" inputmode="numeric" maxlength="2"></div></div>
 <label for="ad">Kis din absent hain?</label><select id="ad"><option value="0">Aaj</option><option value="1">Kal</option></select><div class="err" id="aer"></div><button class="btn blk" id="abtn" style="margin-top:6px">${I.clock} Absent mark karein</button></div></section>
 
@@ -831,6 +858,10 @@ $('#tg').onclick=()=>{const d=document.documentElement,n=d.dataset.t=='dark'?'li
 const nv=$('#nv');const onS=()=>nv.classList.toggle('sc',scrollY>40);addEventListener('scroll',onS,{passive:true});onS();
 /* stars */
 $('#stars').innerHTML=Array.from({length:16},(_,i)=>'<i style="left:'+(Math.random()*96)+'%;top:'+(Math.random()*92)+'%;--z:'+(8+Math.random()*12)+'px;--d:'+(Math.random()*3.5)+'s"></i>').join('');
+/* library photo: assets/library.jpg (ya .png/.webp/.jpeg) rakhne par frame dikhta hai, na ho to frame chhupa rehta hai */
+(function(){const im=document.getElementById('lpic'),sec=document.getElementById('photo');if(!im||!sec)return;const ex=['jpg','png','webp','jpeg'];let i=0;
+im.onload=()=>{sec.hidden=false};im.onerror=()=>{i++;if(i<ex.length)im.src='/library.'+ex[i]};im.src='/library.'+ex[0];
+['contextmenu','dragstart','selectstart'].forEach(ev=>sec.addEventListener(ev,e=>e.preventDefault()))})();
 /* reveal */
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
 $$('.rv').forEach(e=>io.observe(e));
@@ -914,16 +945,18 @@ const ADMIN = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta 
 <title>Admin – The Success Path Library</title>${HEAD}${QRJS}
 <script>try{document.documentElement.dataset.t=localStorage.t||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
 <style>${CSS}
-body{background:var(--bg)}.w{max-width:760px}
+body{background:var(--bg)}.w{max-width:880px}
 .top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--bd)}
 .top .w{display:flex;align-items:center;gap:12px;height:66px}.top img{width:40px;height:40px;border-radius:11px;background:#fff;padding:2px;object-fit:contain;box-shadow:0 6px 14px -8px #0006}
 .top b{display:block;line-height:1.1;font-weight:800}.top small{color:var(--mu);font-weight:600;font-size:.7rem;letter-spacing:.08em;text-transform:uppercase}.top .sp{flex:1}
 .ib{width:40px;height:40px;border-radius:50%;border:1.5px solid var(--bd);background:var(--cd);display:grid;place-items:center;cursor:pointer;transition:transform .3s var(--ease)}.ib:hover{transform:scale(1.08)}
 .lgc{max-width:420px;margin:9vh auto 0;text-align:center;animation:up .8s var(--ease) both}.lgc img{width:min(260px,80%);margin-bottom:14px}
 @keyframes up{from{opacity:0;transform:translateY(30px)}}
-.stx{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}
+@media(min-width:900px){.tabs{flex-wrap:wrap;overflow:visible}}
+.gt{margin-top:18px}.gt b{display:block;font-size:1.15rem;font-weight:800}.gt span{color:var(--mu);font-size:.84rem;font-weight:600}
+.stx{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}.stx div{cursor:pointer}.stx div:active{transform:scale(.97)}
 .stx div{background:var(--cd);border:1px solid var(--bd);border-radius:18px;padding:14px 8px;text-align:center;box-shadow:var(--sh);animation:up .6s var(--ease) both}
-.stx b{display:block;font-size:1.8rem;font-weight:800;color:var(--ac);font-variant-numeric:tabular-nums;line-height:1.1}.stx span{font-size:.74rem;color:var(--mu);font-weight:700}
+.stx b{display:block;font-size:1.6rem;font-weight:800;color:var(--ac);font-variant-numeric:tabular-nums;line-height:1.1}.stx span{font-size:.72rem;color:var(--mu);font-weight:700}
 .tabs{display:flex;gap:6px;margin:18px 0 4px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
 .tabs button{flex:none;background:var(--cd);border:1.5px solid var(--bd);border-radius:99px;padding:9px 15px;font-weight:700;font-size:.88rem;cursor:pointer;display:flex;gap:7px;align-items:center;transition:.25s var(--ease)}
 .tabs button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac);transform:translateY(-1px)}
@@ -957,6 +990,11 @@ body{background:var(--bg)}.w{max-width:760px}
 .mseg button{padding:12px;border-radius:13px;border:1.5px solid var(--bd);background:var(--bg);font-weight:700;cursor:pointer;transition:.2s}.mseg button.on{background:var(--ac);color:var(--ac2);border-color:var(--ac)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 2px}.chips span{background:var(--bg);border:1px solid var(--bd);padding:5px 12px;border-radius:99px;font-size:.8rem;font-weight:700}
 [hidden]{display:none!important}
+.smap{display:grid;grid-template-columns:repeat(auto-fill,minmax(60px,1fr));gap:8px;margin-top:10px}
+.smap button{border:1.5px solid var(--bd);background:var(--bg);color:var(--tx);border-radius:14px;padding:9px 2px 7px;font-weight:800;font-size:1rem;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;font-family:inherit}
+.smap small{font-size:.62rem;font-weight:700;opacity:.85;line-height:1.1}
+.smap .p{background:#fbb11726;border-color:#fbb117}.smap .b{background:#16a34a26;border-color:#16a34a}.smap .d{background:#e11d4826;border-color:#e11d48}.smap .q{border-style:dashed;border-color:#f59e0b}
+.lgd{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:.76rem;font-weight:700;color:var(--mu);margin-top:12px}.lgd i{display:inline-block;width:11px;height:11px;border-radius:4px;margin-right:5px;vertical-align:-1px;border:1.5px solid}
 .tabs{position:sticky;top:66px;z-index:15;background:var(--bg);padding:8px 0;margin-top:12px}.tabs button{min-height:42px}
 #q{margin:0 0 10px;background:var(--cd);font-size:16px}
 .btn.sm{min-height:40px}.it .m a{display:inline-block;padding:4px 0}
@@ -967,10 +1005,11 @@ body{background:var(--bg)}.w{max-width:760px}
 <div id="app" hidden>
 <div class="top"><div class="w"><img src="/logo-mark.png" alt=""><div><b>Admin</b><small>Success Path Library</small></div><div class="sp"></div><button class="ib" id="th" aria-label="Theme">${I.moon}</button><button class="ib" id="lo" aria-label="Logout">${I.logout}</button></div></div>
 <div class="w">
-<div class="stx"><div><b id="c1">0</b><span>Pending</span></div><div style="animation-delay:.08s"><b id="c2">0</b><span>Fees due</span></div><div style="animation-delay:.16s"><b id="c3">0</b><span>Open complaints</span></div></div>
-<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Confirmed <em id="b5">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="ab">Absent <em id="b4">0</em></button><button data-p="rfd">Refund <em id="b7">0</em></button><button data-p="bl">Blocked <em id="b6">0</em></button><button data-p="nb">+ Naya booking</button></div>
+<div class="gt"><b id="gt1"></b><span id="gt2"></span></div>
+<div class="stx"><div data-go="pd"><b id="c1">0</b><span>Pending</span></div><div data-go="fe" style="animation-delay:.06s"><b id="c2">0</b><span>Fees due</span></div><div data-go="cp" style="animation-delay:.12s"><b id="c3">0</b><span>Complaint</span></div><div data-go="rfd" style="animation-delay:.18s"><b id="c4">0</b><span>Refund</span></div></div>
+<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Confirmed <em id="b5">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="ab">Absent <em id="b4">0</em></button><button data-p="rfd">Refund <em id="b7">0</em></button><button data-p="bl">Blocked <em id="b6">0</em></button><button data-p="sx">Seats <em id="b8">0</em></button><button data-p="nb">+ Naya booking</button></div>
 <input id="q" type="search" placeholder="Naam, seat ya number se dhoondein" aria-label="Search">
-<div class="cd pane on" id="pd"></div><div class="cd pane" id="fe"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="ab"></div><div class="cd pane" id="rfd"></div><div class="cd pane" id="bl"></div>
+<div class="cd pane on" id="pd"></div><div class="cd pane" id="fe"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="ab"></div><div class="cd pane" id="rfd"></div><div class="cd pane" id="bl"></div><div class="cd pane" id="sx"></div>
 <div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in ke liye – seat seedha confirmed hogi. Total 34 seats (1 se 34).</p>
 <div class="gr"><div><label for="s">Seat number (1-34)</label><input id="s" placeholder="Jaise: 7" inputmode="numeric"></div><div><label for="t">Time</label><select id="t"></select></div><div><label for="n">Naam</label><input id="n" placeholder="Customer ka naam"></div><div><label for="p">Mobile number</label><input id="p" placeholder="10 digit number" inputmode="tel"></div></div>
 <label for="ad">Address (optional)</label><input id="ad" placeholder="Gaon / mohalla, post, district">
@@ -1032,14 +1071,23 @@ G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div cla
 $('#fe').innerHTML=h+(fr.length?'':empty('💰','Abhi koi confirmed student nahi'));
 /* complaints + absent */
 $('#cp').innerHTML=j.complaints.map((c,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+(c.seat||'!')+'</div><div><b>'+E(c.category)+'</b>'+(c.status=='open'?'<span class=tag>open</span>':'')+'<div>'+E(c.message)+'</div><div class=m>'+E(c.name)+' · <a href="tel:'+E(c.phone)+'">'+E(c.phone)+'</a> · '+ago(c.created_at)+'</div></div>'+(c.status=='open'?'<button class="btn sm" data-a=resolve data-id='+c.id+'>Resolved</button>':'')+'</div>').join('')||empty('✨','Koi complaint nahi');
-$('#ab').innerHTML=ab.map((x,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+x.seat+'</div><div><b>'+E(x.name)+'</b><span class="tag">'+(x.date==T?'Aaj':dmy(x.date))+'</span><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+' bataya</div></div></div>').join('')||empty('✅','Koi absent nahi');
+const abRow=(x,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+x.seat+'</div><div><b>'+E(x.name)+'</b><span class="tag">'+(x.date==T?'Aaj':dmy(x.date))+'</span><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+' bataya</div></div></div>',abN=ab.filter(x=>x.date>=T).reverse(),abP=ab.filter(x=>x.date<T);
+$('#ab').innerHTML=(ab.length?'<p class=mu style="font-size:.84rem;margin:0 0 10px">Absent ka record 1 mahine tak rehta hai, uske baad apne aap hat jata hai.</p>':'')+(abN.length?'<div class=sh><i style="background:#f59e0b"></i>AAJ / AANE WALE <em>'+abN.length+'</em></div>'+abN.map(abRow).join(''):'')+(abP.length?'<div class=sh><i style="background:#94a3b8"></i>PICHHLE 1 MAHINE <em>'+abP.length+'</em></div>'+abP.map((x,i)=>abRow(x,i+abN.length)).join(''):'')||empty('✅','Koi absent nahi');
 const rl=j.refunds||[],rm={ok:'',over:'Zyada din absent – refund nahi',cool:'Pichhla refund abhi liya hua hai – agle 2 mahine nahi',unpaid:'Pehle is mahine ki fees poori jama honi chahiye'};
 $('#rfd').innerHTML='<p class=mu style="font-size:.84rem;margin:0 0 12px">12 ghante: 1 se 5 din absent. 24 ghante: 1 se 7 din absent. Paisa wapas nahi hota, agli fees me se katta hai. Ek baar lene ke baad agle 2 mahine nahi.</p>'+(rl.map((r,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+(r.st=='ok'?'c':'w2')+'">'+r.seat+'</div><div><b>'+E(r.name)+'</b><span class=tag>'+(r.slots==7?'24 ghante':'12 ghante')+'</span><div class=m>'+dmy(r.start)+' se '+dmy(r.till)+' · '+r.n+' din absent (max '+r.max+')</div>'+(r.st=='ok'?'<div class="m crd">Refund: '+rs(r.amount)+' (fees '+rs(r.base)+' ÷ 30 × '+r.n+')</div>':'<div class=m>'+rm[r.st]+'</div>')+'</div>'+(r.st=='ok'?'<button class="btn sm" data-a=refund data-q="'+rs(r.amount)+' ka refund credit lagayein?" data-id='+r.cid+'>Refund lagao</button>':'')+'</div>').join('')||empty('✅','Abhi koi refund nahi banta'));
 $('#b7').textContent=rl.filter(r=>r.st=='ok').length;
 const due=fr.filter(r=>r.f.c=='due').length,warn=fr.filter(r=>r.f.c!='ok').length;
-$('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=due;$('#b2').textContent=warn;$('#b5').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;$('#b4').textContent=ab.length;
+$('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=due;$('#b2').textContent=warn;$('#b5').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;$('#b4').textContent=ab.filter(x=>x.date>=T).length;
 const bl=j.blocked||[];$('#b6').textContent=bl.length;
 $('#bl').innerHTML=bl.map(x=>'<div class=it><div class="sb nr">⛔</div><div><b style="word-break:break-all">'+E(x.ip.startsWith('d:')?'Phone · Code '+x.ip.slice(2,6):x.ip.replace(/^[an]:/,''))+'</b><div class=m>'+(x.ip.startsWith('a:')?'Galat admin token':'Zyada requests')+' · '+Math.ceil((x.until-Date.now()/1000)/3600)+' ghante baaki</div></div><button class="btn sm" data-a=unblock data-ip="'+E(x.ip)+'">Unblock</button></div>').join('')||empty('🛡️','Koi blocked nahi');
+$('#c4').textContent=rl.filter(r=>r.st=='ok').length;
+const sm={};b.filter(x=>x.seat<=PUBN).forEach(x=>{(sm[x.seat]=sm[x.seat]||[]).push(x)});let nb=0,sh='';
+for(let n=1;n<=PUBN;n++){const l=sm[n]||[],c=l.filter(x=>x.status=='confirmed'),p=l.filter(x=>x.status=='pending');let cl='',tx='Khali';
+if(c.length){nb++;const mk=c.reduce((a,x)=>a|x.slots,0);cl=mk>=3?'b':'p';tx=mk==7?'24h':mk==3?'12h':'6h';if(c.some(x=>fs(x).c=='due'))cl='d'}else if(p.length){cl='q';tx='Pending'}
+sh+='<button class="'+cl+'" data-seat='+n+'>'+n+'<small>'+tx+'</small></button>'}
+$('#b8').textContent=nb+'/'+PUBN;
+$('#sx').innerHTML='<h2 style="font-size:1.1rem">Seat map</h2><p class=mu style="font-size:.84rem;margin:0">Seat par dabaiye: booked ho to uski fees, khali ho to naya booking khulega.</p><div class=smap>'+sh+'</div><div class=lgd><span><i style="background:transparent;border-color:var(--bd)"></i>Khali</span><span><i style="background:#16a34a26;border-color:#16a34a"></i>Booked</span><span><i style="background:#fbb11726;border-color:#fbb117"></i>6h (aadhi)</span><span><i style="background:#e11d4826;border-color:#e11d48"></i>Fees due</span><span><i style="border-style:dashed;border-color:#f59e0b"></i>Pending</span></div>';
+{const d=new Date(),h=d.getHours();$('#gt1').textContent='Namaste, ${OWNER}';$('#gt2').textContent=d.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'})+' · '+nb+' seat booked, '+(PUBN-nb)+' khali'}
 find();
 $('#b1').classList.toggle('hot',pn.length>0);$('#b2').classList.toggle('hot',due>0);$('#b3').classList.toggle('hot',op.length>0);
 $('#rf').textContent='Last update: '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})+' · har 20 sec me auto refresh'}
@@ -1086,5 +1134,10 @@ const[ok,j]=await api('book',{seat:$('#s').value,plan:v==3?'24h':v==2?'12h':'6h'
 if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p','ad'].forEach(i=>$('#'+i).value='');hintA();toast('Seat reserve ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id)};
 function find(){const v=$('#q').value.trim().toLowerCase();$$('#pd .it,#cf .it,#cp .it,#ab .it,#fe .fr').forEach(el=>{const t=el.querySelector('.it')||el,sb=t.querySelector('.sb'),m=!v||(/^\\d{1,2}$/.test(v)?sb&&sb.textContent==v:el.textContent.toLowerCase().includes(v));el.style.display=m?'':'none'})}
 $('#q').oninput=find;
+function go(p){const b=$('#tabs button[data-p='+p+']');if(b)b.click()}
+document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){$('#q').value='';find();go(g.dataset.go);return}
+const st=e.target.closest('[data-seat]');if(!st)return;const n=st.dataset.seat,l=(D.bookings||[]).filter(x=>x.seat==n);
+if(l.some(x=>x.status=='confirmed')){go('fe');$('#q').value=n}else if(l.length){go('pd');$('#q').value=n}else{$('#q').value='';go('nb');$('#s').value=n}
+find();window.scrollTo({top:0,behavior:'smooth'})});
 boot();
 </script></body></html>`;
