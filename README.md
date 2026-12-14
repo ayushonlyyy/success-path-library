@@ -19,4 +19,4 @@ Roz subah cron chalta hai: mahina poora hone ke agle din student ko message. 7 d
 ## Absent record, payment history, photo
 - Absent record 1 mahine tak admin me dikhta hai; uske baad cron (roz 8:00 IST) auto delete karta hai. Refund ginti `cycles.abs_n` me safe rehti hai.
 - Payment history 6 mahine baad auto delete (sirf poori chukayi hui). Baaki wali fees/payment delete nahi hoti.
-- Library photo: `assets/library.jpg` (ya .png/.webp/.jpeg) rakho. Photo na ho to frame chhupa rehta hai.
+- Library photos (1 se 11): `assets/library.jpg`, `library1.jpg` ... `library10.jpg` (png/webp/jpeg bhi chalega). Ek se zyada ho to slideshow chalta hai. Photo na ho to frame chhupa rehta hai.

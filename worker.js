@@ -688,7 +688,9 @@ nav .btn{padding:10px 14px;font-size:.85rem;white-space:nowrap}@media(max-width:
 #photo{margin-top:20px;padding:0}.pc.hi li.rfx,.pc.gl li.rfx{color:#ffd36a}
 .pfr{max-width:860px;margin:0 auto;padding:12px 12px 10px;background:var(--cd);border:1px solid var(--bd);border-radius:18px;box-shadow:0 22px 50px -28px #0b286088}
 .pin{position:relative;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#e8edf8;outline:3px solid #fbb11755;outline-offset:-3px}
-.pin img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
+#lpic{position:absolute;inset:0}.pin img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none;opacity:0;transition:opacity .8s}.pin img.on{opacity:1}
+.pa{display:none;position:absolute;top:50%;transform:translateY(-50%);z-index:3;width:38px;height:38px;border-radius:50%;border:0;background:#0b2860aa;color:#fff;font-size:1.5rem;line-height:1;cursor:pointer}.pp{left:8px}.pn{right:8px}.pin.m .pa{display:block}
+.pdots{display:flex;justify-content:center;gap:6px;margin-top:10px}.pdots i{width:7px;height:7px;border-radius:50%;background:var(--bd);transition:.3s}.pdots i.on{background:#fbb117;width:20px;border-radius:9px}
 .shd{position:absolute;inset:0;z-index:2}
 .pcap{text-align:center;font-weight:700;font-size:.9rem;color:var(--mu);padding:10px 0 2px;letter-spacing:.04em;text-transform:uppercase}
 /* stats */
@@ -804,7 +806,7 @@ input,select,textarea{font-size:16px}
 <main class="w" id="main">
 <div class="st rv"><div><b>34</b><span>Total seats</span></div><div><b>₹400</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
 <a class="anote" href="#absent"><b>📢 Absent lagana hai?</b><span>12 aur 24 ghante wale students yahan dabakar absent bataiye. Absent par refund bhi milta hai (2 mahine me 1 baar).</span><i>Absent lagayein →</i></a>
-<section id="photo" hidden><div class="pfr" oncontextmenu="return false"><div class="pin"><img id="lpic" alt="Belsand Best Library" draggable="false"><div class="shd"></div></div><div class="pcap">Belsand Best Library</div></div></section>
+<section id="photo" hidden><div class="pfr" oncontextmenu="return false"><div class="pin"><div id="lpic"></div><div class="shd"></div><button class="pa pp" id="pp" aria-label="Pichhli photo">‹</button><button class="pa pn" id="pn" aria-label="Agli photo">›</button></div><div class="pdots" id="pdots"></div><div class="pcap">Belsand Best Library</div></div></section>
 <div class="qa"><a class="cd rv" href="#absent">${I.clock}<b>Absent batayein</b></a><a class="cd rv" style="--rd:.08s" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
 <section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Library hall me total 34 seats hain (seat 1 se 34).</p>
@@ -859,9 +861,16 @@ const nv=$('#nv');const onS=()=>nv.classList.toggle('sc',scrollY>40);addEventLis
 /* stars */
 $('#stars').innerHTML=Array.from({length:16},(_,i)=>'<i style="left:'+(Math.random()*96)+'%;top:'+(Math.random()*92)+'%;--z:'+(8+Math.random()*12)+'px;--d:'+(Math.random()*3.5)+'s"></i>').join('');
 /* library photo: assets/library.jpg (ya .png/.webp/.jpeg) rakhne par frame dikhta hai, na ho to frame chhupa rehta hai */
-(function(){const im=document.getElementById('lpic'),sec=document.getElementById('photo');if(!im||!sec)return;const ex=['jpg','png','webp','jpeg'];let i=0;
-im.onload=()=>{sec.hidden=false};im.onerror=()=>{i++;if(i<ex.length)im.src='/library.'+ex[i]};im.src='/library.'+ex[0];
-['contextmenu','dragstart','selectstart'].forEach(ev=>sec.addEventListener(ev,e=>e.preventDefault()))})();
+(function(){const sec=document.getElementById('photo'),box=document.getElementById('lpic');if(!sec||!box)return;const ex=['jpg','png','webp','jpeg'],nm=['library'];for(let k=1;k<=10;k++)nm.push('library'+k);
+['contextmenu','dragstart','selectstart'].forEach(ev=>sec.addEventListener(ev,e=>e.preventDefault()));
+const probe=n=>new Promise(res=>{let i=0;const im=new Image();im.onload=()=>res(im.src);im.onerror=()=>{i++;if(i<ex.length)im.src='/'+n+'.'+ex[i];else res(null)};im.src='/'+n+'.'+ex[0]});
+Promise.all(nm.map(probe)).then(l=>{l=l.filter(Boolean);if(!l.length)return;
+box.innerHTML=l.map((u,k)=>'<img alt="Belsand Best Library" draggable="false" src="'+u+'"'+(k?'':' class="on"')+'>').join('');
+const ims=[...box.querySelectorAll('img')];sec.hidden=false;if(l.length<2)return;box.parentNode.classList.add('m');
+const dots=document.getElementById('pdots');dots.innerHTML=l.map((_,k)=>'<i'+(k?'':' class="on"')+'></i>').join('');let c=0,t;
+const go=n=>{c=(n+ims.length)%ims.length;ims.forEach((x,k)=>x.classList.toggle('on',k==c));[...dots.children].forEach((x,k)=>x.classList.toggle('on',k==c))},run=()=>{clearInterval(t);t=setInterval(()=>go(c+1),4000)};run();
+let x0=null;box.parentNode.addEventListener('touchstart',e=>{x0=e.touches[0].clientX},{passive:true});box.parentNode.addEventListener('touchend',e=>{if(x0===null)return;const d=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(d)>40){go(c+(d<0?1:-1));run()}});
+document.getElementById('pp').onclick=()=>{go(c-1);run()};document.getElementById('pn').onclick=()=>{go(c+1);run()}})})();
 /* reveal */
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
 $$('.rv').forEach(e=>io.observe(e));
