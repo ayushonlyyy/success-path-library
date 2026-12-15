@@ -173,7 +173,7 @@ async function refundList(env, today) {
   const rows = (await env.DB.prepare("SELECT c.id cid,c.start,c.till,c.base,c.due,b.seat,b.name,b.slots,b.ref_on,(SELECT COALESCE(SUM(a.amount),0) FROM pay_alloc a WHERE a.cycle_id=c.id) paid,MAX(COALESCE(c.abs_n,0),(SELECT COUNT(*) FROM absences x WHERE x.seat=b.seat AND x.date>=c.start AND x.date<c.till)) n FROM cycles c JOIN bookings b ON b.id=c.booking_id WHERE b.status='confirmed' AND (b.slots&3)=3 AND c.refunded=0 AND c.missed=0 AND c.till<=? AND c.till>=? ORDER BY c.till DESC").bind(today, addDays(today, -60)).all()).results;
   return rows.filter((r) => r.n > 0).map((r) => {
     const max = r.slots === 7 ? 7 : 5, cool = r.ref_on ? addMonth(addMonth(r.ref_on)) : null;
-    const st = r.n > max ? 'over' : cool && today < cool ? 'cool' : r.paid < r.due ? 'unpaid' : 'ok';
+    const st = r.n > max ? 'over' : today > addDays(r.till, 5) ? 'exp' : cool && today < cool ? 'cool' : r.paid < r.due ? 'unpaid' : 'ok';
     return { ...r, max, cool, st, amount: Math.round((r.base * r.n) / 30) };
   });
 }
@@ -425,6 +425,17 @@ export default {
           if (!key) { key = rkey(); await env.DB.prepare('UPDATE payments SET rk=? WHERE id=?').bind(key, x.id).run(); }
           return J(await rdata(env, x, key));
         }
+        if (post && p === '/api/admin/duereceipt') { // is mahine ki fees jama nahi hui: proof ke liye due receipt (database me kuch nahi badalta)
+          const f = await env.DB.prepare("SELECT * FROM bookings WHERE id=? AND status='confirmed'").bind(+b.id).first();
+          if (!f) return J({ error: 'Booking nahi mili' }, 404);
+          const today = istDate(0);
+          if (f.paid_till && f.paid_till >= today) return J({ error: 'Is student ki fees abhi due nahi hai' }, 400);
+          const bal = (await openBal(env, f.id)).reduce((t, c) => t + Math.max(0, c.bal), 0), cr = Math.max(0, +f.credit || 0);
+          const base = !f.paid_till && f.offer && OFFER[f.slots] ? OFFER[f.slots] : PRICE[f.slots] || 400, from = f.paid_till || today;
+          const amount = bal + base - Math.min(cr, base);
+          return J({ isdue: 1, no: 'DUE-' + today.replace(/-/g, '') + '-' + String(f.id).padStart(4, '0'), name: f.name, seat: f.seat, plan: label(f.slots), phone: f.phone, amount,
+            on: today, from, till: addMonth(from), months: mname(from) + (bal ? ' + pichhla baaki' : ''), mode: '', bal });
+        }
         if (post && p === '/api/admin/undopay') {
           const pay = await env.DB.prepare('SELECT * FROM payments WHERE id=?').bind(+b.id).first();
           if (!pay) return J({ error: 'Payment nahi mili' }, 404);
@@ -526,7 +537,7 @@ h1,h2,h3{line-height:1.15;letter-spacing:-.02em}.mu{color:var(--mu)}
 // Receipt ki photo (canvas) – admin aur verify page dono isi ko use karte hain.
 const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
   const c = document.createElement('canvas'), W = 1080, g = c.getContext('2d');
-  const hist = (d.hist && d.hist.length ? d.hist : [[d.on, d.amount]]), part = (d.bal || 0) > 0, rows = (hist.length > 1 || part) ? hist.length + 1 : 0, EX = rows * 50, Ht = 1500 + EX;
+  const hist = (d.hist && d.hist.length ? d.hist : [[d.on, d.amount]]), part = (d.bal || 0) > 0 && !d.isdue, rows = d.isdue ? 0 : (hist.length > 1 || part) ? hist.length + 1 : 0, EX = rows * 50, Ht = 1500 + EX;
   c.width = W; c.height = Ht;
   const BG = '#050608', WHITE = '#ffffff', SOFT = '#d6dbe8', LABEL = '#aab3c7', LINE = '#2c313d';
   const SANS = 'system-ui, Roboto, Arial, sans-serif';
@@ -553,15 +564,15 @@ const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
   g.beginPath(); g.arc(130, 440, 52, 0, 7); g.fillStyle = WHITE; g.fill();
   if (logo && logo.naturalWidth) { const k = Math.min(78 / logo.naturalWidth, 78 / logo.naturalHeight), w = logo.naturalWidth * k, h = logo.naturalHeight * k; g.drawImage(logo, 130 - w / 2, 440 - h / 2, w, h); }
   T('RECEIPT NO.', W - 80, 418, 20, LABEL, 700, 'right'); T(d.no, W - 80, 458, 32, WHITE, 800, 'right');
-  T('FEE RECEIPT', 74, 620, 118, WHITE, 800, 'left', W - 140);
+  T(d.isdue ? 'DUE RECEIPT' : 'FEE RECEIPT', 74, 620, 118, WHITE, 800, 'left', W - 140);
   // teen column
   const L = (k, x, y, al) => T(k, x, y, 20, LABEL, 700, al);
   L('FROM', 80, 720); T('The Success Path Library', 80, 766, 30, WHITE, 800, 'left', 330);
   T('Kothi Chowk, Belsand', 80, 806, 25, SOFT); T('Sitamarhi, Bihar', 80, 842, 25, SOFT); T('+91 90317 23800', 80, 878, 25, SOFT);
-  L('RECEIVED FROM', 440, 720); T(d.name, 440, 766, 30, WHITE, 800, 'left', 300);
+  L(d.isdue ? 'BILLED TO' : 'RECEIVED FROM', 440, 720); T(d.name, 440, 766, 30, WHITE, 800, 'left', 300);
   T('Mobile: ' + (d.phone || '-'), 440, 806, 25, SOFT); T('Seat no: ' + d.seat, 440, 842, 25, SOFT, 400, 'left', 300); T(d.plan, 440, 878, 25, SOFT, 400, 'left', 300);
-  L('ISSUED', W - 80, 720, 'right'); T(dt(d.on), W - 80, 766, 30, WHITE, 800, 'right');
-  L('VALID TILL', W - 80, 826, 'right'); T(dt(d.till), W - 80, 872, 30, WHITE, 800, 'right');
+  L(d.isdue ? 'ISSUED ON' : 'ISSUED', W - 80, 720, 'right'); T(dt(d.on), W - 80, 766, 30, WHITE, 800, 'right');
+  L(d.isdue ? 'DUE SINCE' : 'VALID TILL', W - 80, 826, 'right'); T(dt(d.isdue ? d.from : d.till), W - 80, 872, 30, d.isdue ? '#f87171' : WHITE, 800, 'right');
   // table
   L('DESCRIPTION', 80, 968); L('VALID PERIOD', 540, 968); L('AMOUNT', W - 80, 968, 'right');
   g.fillStyle = LINE; g.fillRect(80, 988, W - 160, 2);
@@ -577,13 +588,14 @@ const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
   g.save(); g.translate(0, EX);
   // total
   L('AMOUNT IN WORDS', 80, 1140); T('Rupees ' + words(d.amount) + ' only', 80, 1184, 27, WHITE, 600, 'left', 470);
-  L(rows ? 'PAID NOW' : 'TOTAL PAID', W - 80, 1140, 'right'); T('₹' + d.amount.toLocaleString('en-IN'), W - 80, 1214, 72, WHITE, 800, 'right');
+  L(d.isdue ? 'AMOUNT DUE' : rows ? 'PAID NOW' : 'TOTAL PAID', W - 80, 1140, 'right'); T('₹' + d.amount.toLocaleString('en-IN'), W - 80, 1214, 72, WHITE, 800, 'right');
   g.fillStyle = LINE; g.fillRect(80, 1256, W - 160, 2);
   // payment
-  L('PAYMENT DETAILS', 80, 1306); T('Mode: ' + String(d.mode || '').toUpperCase(), 80, 1348, 27, WHITE, 600);
-  R(80, 1374, part ? 190 : 130, 52, 26, null, part ? '#fbbf24' : '#34d399', 3); T(part ? 'PART PAID' : 'PAID', part ? 175 : 145, 1411, 28, part ? '#fbbf24' : '#34d399', 800, 'center');
+  L('PAYMENT DETAILS', 80, 1306); if (d.isdue) { T('Fees not received till ' + dt(d.on), 80, 1348, 27, WHITE, 600, 'left', 330); R(80, 1374, 150, 52, 26, null, '#f87171', 3); T('UNPAID', 155, 1411, 28, '#f87171', 800, 'center'); }
+  else { T('Mode: ' + String(d.mode || '').toUpperCase(), 80, 1348, 27, WHITE, 600);
+  R(80, 1374, part ? 190 : 130, 52, 26, null, part ? '#fbbf24' : '#34d399', 3); T(part ? 'PART PAID' : 'PAID', part ? 175 : 145, 1411, 28, part ? '#fbbf24' : '#34d399', 800, 'center'); }
   // QR
-  if (window.qrcode) {
+  if (window.qrcode && !d.isdue && url) {
     const q = window.qrcode(0, 'M'); q.addData(url); q.make();
     const n = q.getModuleCount(), z = Math.floor(128 / n), s = n * z, x0 = 440, y0 = 1288;
     R(x0 - 10, y0 - 10, s + 20, s + 20, 10, WHITE); g.fillStyle = '#000';
@@ -594,7 +606,7 @@ const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
   T(owner, W - 80, 1360, 36, WHITE, 800, 'right', 330, 'italic');
   g.fillStyle = SOFT; g.fillRect(W - 380, 1376, 300, 2);
   T('Owner', W - 80, 1412, 22, LABEL, 600, 'right');
-  T('Computer generated receipt  •  Verify: ' + url, W / 2, 1482, 18, LABEL, 500, 'center', W - 140);
+  T(d.isdue ? 'Computer generated due receipt  •  Payment pending' : 'Computer generated receipt  •  Verify: ' + url, W / 2, 1482, 18, LABEL, 500, 'center', W - 140);
   g.restore();
   return c;
 }`;
@@ -681,11 +693,12 @@ nav .btn{padding:10px 14px;font-size:.85rem;white-space:nowrap}@media(max-width:
 .ps td{padding:8px 6px;border-top:1px solid var(--bd);text-align:right;font-weight:800;font-variant-numeric:tabular-nums}.ps td:first-child{text-align:left;font-weight:600}.ps td small{display:block;font-weight:500;font-size:.72rem;color:var(--mu)}
 .ps .pf{color:var(--ok)}.ps .pb{color:var(--no)}.ps p{font-size:.75rem;margin-top:8px}
 /* photo frame + absent notice */
-.pc li.rfx{color:var(--ok);font-weight:700}
+.pc li.rfx{background:#0b2860;color:#ffd36a;font-weight:700;border:1px solid #ffd36a88;border-radius:10px;padding:7px 10px}.pc li.rfx:before{color:#ffd36a}
+.rfp{margin-top:16px}.rfp h3{font-size:1.05rem;font-weight:800}.rfp .rft{font-weight:700;color:var(--ac);margin:6px 0 4px}.rfp p{font-size:.92rem}
 .anote{display:grid;gap:4px;margin:20px 0 0;padding:16px 18px;text-decoration:none;border-radius:14px;background:#fff7e0;border:1.5px solid #f4c64d;color:#5b4300;box-sizing:border-box}
 .anote,.anote:hover{text-decoration:none}.anote b{font-size:1.02rem;color:#3d2c00}.anote span{font-size:.93rem;line-height:1.45}.anote i{font-style:normal;font-weight:800;color:var(--navy,#0b2860);font-size:.93rem}
 @media(min-width:720px){.anote{grid-template-columns:auto 1fr auto;align-items:center;gap:6px 16px}}
-#photo{margin-top:20px;padding:0}.pc.hi li.rfx,.pc.gl li.rfx{color:#ffd36a}
+#photo{margin-top:20px;padding:0}
 .pfr{max-width:860px;margin:0 auto;padding:12px 12px 10px;background:var(--cd);border:1px solid var(--bd);border-radius:18px;box-shadow:0 22px 50px -28px #0b286088}
 .pin{position:relative;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#e8edf8;outline:3px solid #fbb11755;outline-offset:-3px}
 #lpic{position:absolute;inset:0}.pin img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none;opacity:0;transition:opacity .8s}.pin img.on{opacity:1}
@@ -825,7 +838,8 @@ input,select,textarea{font-size:16px}
 
 <section id="absent"><span class="ey rv">Absent</span><h2 class="sh2 rv">Aaj nahi aa rahe? Bata dijiye</h2><p class="sd rv">Ye option sirf <b>12 ghante</b> aur <b>24 ghante</b> wale students ke liye hai. Naam aur seat number likhiye, owner ko turant message chala jayega. Absent ka record 1 mahine tak rehta hai. 12 ghante me 1 se 5 din aur 24 ghante me 1 se 7 din absent par us din ka paisa agli fees me se kat jata hai. <b>12 ghante me 5 din aur 24 ghante me 7 din se zyada absent par ye feature kaam nahi karega.</b> Ye refund <b>2 mahine me sirf ek baar</b> milta hai.</p>
 <div class="cd ab rv"><div class="gr2"><div><label for="an">Aapka naam</label><input id="an" placeholder="Booking wala naam" autocomplete="name" maxlength="60"></div><div><label for="as">Seat number</label><input id="as" placeholder="Jaise: 12" inputmode="numeric" maxlength="2"></div></div>
-<label for="ad">Kis din absent hain?</label><select id="ad"><option value="0">Aaj</option><option value="1">Kal</option></select><div class="err" id="aer"></div><button class="btn blk" id="abtn" style="margin-top:6px">${I.clock} Absent mark karein</button></div></section>
+<label for="ad">Kis din absent hain?</label><select id="ad"><option value="0">Aaj</option><option value="1">Kal</option></select><div class="err" id="aer"></div><button class="btn blk" id="abtn" style="margin-top:6px">${I.clock} Absent mark karein</button></div>
+<div class="cd rfp rv"><h3>• Absent money refund kaise milega</h3><p class="rft">Absent money refund process</p><p>Aapko Absent money refund tabhi mil payega jab aap apni monthly fees <b>samay par</b> jama karenge. Jaise: aapka month 1 tarikh ko lagta hai, to aap fees <b>5 tarikh tak ya usse pehle</b> jama kijiye, tabhi aapka Absent refund milega. Agar month lagne ke <b>5 din baad</b> fees jama karenge, to aapka Absent money refund <b>expire ho jayega</b>, nahi milega.</p></div></section>
 
 <section id="how"><span class="ey rv">Kaise kaam karta hai</span><h2 class="sh2 rv">3 step me seat pakki</h2>
 <div class="stp"><div class="cd sp1 rv"><div class="n">1</div><h3>Seat chuniye</h3><p class="mu">Time slot select karke map se koi bhi hari seat dabaiye.</p></div>
@@ -1030,11 +1044,11 @@ body{background:var(--bg)}.w{max-width:880px}
 const FM=${JSON.stringify(FEE_T)};const SL=${JSON.stringify(SL)},PR=${JSON.stringify(PRICE)},OF=${JSON.stringify(OFFER)},MASK=[1,2,3,7],PUBN=${PUBLIC},$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let tok='',timer=0,RC=null;
 ${loadLogo}
 ${DRAW}
-async function receipt(id){mo('<h2>Receipt ban rahi hai…</h2>');const[ok,d]=await api('receipt',{id});if(!ok){mc();return toast(d.error||'Error',1)}
-try{await logoReady;const url=location.origin+'/r/'+d.key,cv=drawReceipt(d,LOGO,'${OWNER}',url);
+async function receipt(id,due){mo('<h2>Receipt ban rahi hai…</h2>');const[ok,d]=await api(due?'duereceipt':'receipt',{id});if(!ok){mc();return toast(d.error||'Error',1)}
+try{await logoReady;const url=due?'':location.origin+'/r/'+d.key,cv=drawReceipt(d,LOGO,'${OWNER}',url);
 const blob=await new Promise(r=>cv.toBlob(r,'image/png'));RC={file:new File([blob],d.no+'.png',{type:'image/png'})};
-const msg='Namaste '+d.name+', aapki fees ₹'+d.amount+' mil gayi. Receipt '+d.no+':\\n'+url+'\\n– '+'${OWNER}'+', The Success Path Library';
-mo('<h2>Receipt taiyaar</h2><img class=rim alt=Receipt src="'+cv.toDataURL('image/png')+'"><a class="btn wa blk" target=_blank rel=noopener href="https://wa.me/91'+E(d.phone)+'?text='+encodeURIComponent(msg)+'">'+E(d.name)+' ke WhatsApp par bhejein</a><button class="btn g blk" id=shr style="margin-top:10px">Photo share karein</button><button class="btn g blk" data-x style="margin-top:10px">Band karein</button>')}catch(e){mc();toast('Receipt nahi bani: '+e.message,1)}}
+const msg=due?'Namaste '+d.name+', aapki Success Path Library ki fees ₹'+d.amount+' abhi tak jama nahi hui ('+d.months+'). Due receipt '+d.no+' bhej raha hu. Kripya fees jama kar dein.\\n– '+'${OWNER}'+', The Success Path Library':'Namaste '+d.name+', aapki fees ₹'+d.amount+' mil gayi. Receipt '+d.no+':\\n'+url+'\\n– '+'${OWNER}'+', The Success Path Library';
+mo('<h2>'+(due?'Due receipt taiyaar':'Receipt taiyaar')+'</h2><img class=rim alt=Receipt src="'+cv.toDataURL('image/png')+'"><a class="btn wa blk" target=_blank rel=noopener href="https://wa.me/91'+E(d.phone)+'?text='+encodeURIComponent(msg)+'">'+E(d.name)+' ke WhatsApp par bhejein</a><button class="btn g blk" id=shr style="margin-top:10px">Photo share karein</button><button class="btn g blk" data-x style="margin-top:10px">Band karein</button>')}catch(e){mc();toast('Receipt nahi bani: '+e.message,1)}}
 async function sharePic(){const f=RC.file;if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]})}catch(e){}}else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();toast('Photo download ho gayi')}}
 const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const lb=m=>m==7?'24 ghante (din-raat)':m==3?'12 ghante (6 AM – 6 PM)':SL.filter((_,i)=>m>>i&1).join(', ');
@@ -1076,14 +1090,14 @@ const fr=cf.filter(x=>x.seat<=PUBN).map(x=>({x,f:fs(x)})).sort((a,c)=>a.f.s-c.f.
 const G=[['due','Due ho gayi','var(--no)'],['soon','Jaldi due','#f59e0b'],['nr','Fees record nahi','#6b779d'],['ok','Sab theek','var(--ok)']];
 const sv=m=>(j.stats.find(s=>s.mode==m)||{}).s||0,tot=sv('cash')+sv('upi'),cnt=j.stats.reduce((a,s)=>a+s.c,0);
 let h='<div class=sm><div><b>'+rs(tot)+'</b><span>Is mahine ('+cnt+')</span></div><div><b>'+rs(sv('cash'))+'</b><span>Cash</span></div><div><b>'+rs(sv('upi'))+'</b><span>UPI</span></div></div>';
-G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div class=sh><i style="background:'+g[2]+'"></i>'+g[1]+' <em>'+l.length+'</em></div>'+l.map(({x,f},i)=>'<div class=fr><div class=it style="--d:'+Math.min(i,8)*.04+'s"><div class="sb '+f.c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class="m fs '+f.c+'">'+f.t+'</div>'+wst(x)+(x.bal>0?'<div class="m bal">Baaki: '+rs(x.bal)+'</div>':'')+(x.credit>0?'<div class="m crd">Refund credit: '+rs(x.credit)+' (agli fees me se katega)</div>':'')+'<div class=m>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></div></div><div class=ac><button class="btn sm" data-pay='+x.id+' data-k=pay>Fees mili</button>'+(f.c=='due'?'<button class="btn g sm" data-a=inform data-id='+x.id+'>'+(x.inf_for==x.paid_till?'Safe hatao':'Owner ko bataya')+'</button>':'')+(f.c!='ok'?'<a class="btn g sm" target=_blank rel=noopener href="'+wa(x,f)+'">Reminder</a>':'')+(/demo/i.test(x.name)?'<button class="btn g sm" data-a=remindtest data-id='+x.id+'>🧪 Test</button>':'')+'<button class="btn g sm" data-h='+x.id+'>History</button></div></div><div class=hist id=h'+x.id+(OPEN[x.id]?'':' hidden')+'>'+hist(x.id)+'</div></div>').join('')});
+G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div class=sh><i style="background:'+g[2]+'"></i>'+g[1]+' <em>'+l.length+'</em></div>'+l.map(({x,f},i)=>'<div class=fr><div class=it style="--d:'+Math.min(i,8)*.04+'s"><div class="sb '+f.c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class="m fs '+f.c+'">'+f.t+'</div>'+wst(x)+(x.bal>0?'<div class="m bal">Baaki: '+rs(x.bal)+'</div>':'')+(x.credit>0?'<div class="m crd">Refund credit: '+rs(x.credit)+' (agli fees me se katega)</div>':'')+'<div class=m>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></div></div><div class=ac><button class="btn sm" data-pay='+x.id+' data-k=pay>Fees mili</button>'+(f.c=='due'?'<button class="btn g sm" data-a=inform data-id='+x.id+'>'+(x.inf_for==x.paid_till?'Safe hatao':'Owner ko bataya')+'</button>':'')+(f.c=='due'||f.c=='nr'?'<button class="btn g sm" data-due='+x.id+'>Due receipt</button>':'')+(f.c!='ok'?'<a class="btn g sm" target=_blank rel=noopener href="'+wa(x,f)+'">Reminder</a>':'')+(/demo/i.test(x.name)?'<button class="btn g sm" data-a=remindtest data-id='+x.id+'>🧪 Test</button>':'')+'<button class="btn g sm" data-h='+x.id+'>History</button></div></div><div class=hist id=h'+x.id+(OPEN[x.id]?'':' hidden')+'>'+hist(x.id)+'</div></div>').join('')});
 $('#fe').innerHTML=h+(fr.length?'':empty('💰','Abhi koi confirmed student nahi'));
 /* complaints + absent */
 $('#cp').innerHTML=j.complaints.map((c,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+(c.seat||'!')+'</div><div><b>'+E(c.category)+'</b>'+(c.status=='open'?'<span class=tag>open</span>':'')+'<div>'+E(c.message)+'</div><div class=m>'+E(c.name)+' · <a href="tel:'+E(c.phone)+'">'+E(c.phone)+'</a> · '+ago(c.created_at)+'</div></div>'+(c.status=='open'?'<button class="btn sm" data-a=resolve data-id='+c.id+'>Resolved</button>':'')+'</div>').join('')||empty('✨','Koi complaint nahi');
 const abRow=(x,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+x.seat+'</div><div><b>'+E(x.name)+'</b><span class="tag">'+(x.date==T?'Aaj':dmy(x.date))+'</span><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+' bataya</div></div></div>',abN=ab.filter(x=>x.date>=T).reverse(),abP=ab.filter(x=>x.date<T);
 $('#ab').innerHTML=(ab.length?'<p class=mu style="font-size:.84rem;margin:0 0 10px">Absent ka record 1 mahine tak rehta hai, uske baad apne aap hat jata hai.</p>':'')+(abN.length?'<div class=sh><i style="background:#f59e0b"></i>AAJ / AANE WALE <em>'+abN.length+'</em></div>'+abN.map(abRow).join(''):'')+(abP.length?'<div class=sh><i style="background:#94a3b8"></i>PICHHLE 1 MAHINE <em>'+abP.length+'</em></div>'+abP.map((x,i)=>abRow(x,i+abN.length)).join(''):'')||empty('✅','Koi absent nahi');
-const rl=j.refunds||[],rm={ok:'',over:'Zyada din absent – refund nahi',cool:'Pichhla refund abhi liya hua hai – agle 2 mahine nahi',unpaid:'Pehle is mahine ki fees poori jama honi chahiye'};
-$('#rfd').innerHTML='<p class=mu style="font-size:.84rem;margin:0 0 12px">12 ghante: 1 se 5 din absent. 24 ghante: 1 se 7 din absent. Paisa wapas nahi hota, agli fees me se katta hai. Ek baar lene ke baad agle 2 mahine nahi.</p>'+(rl.map((r,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+(r.st=='ok'?'c':'w2')+'">'+r.seat+'</div><div><b>'+E(r.name)+'</b><span class=tag>'+(r.slots==7?'24 ghante':'12 ghante')+'</span><div class=m>'+dmy(r.start)+' se '+dmy(r.till)+' · '+r.n+' din absent (max '+r.max+')</div>'+(r.st=='ok'?'<div class="m crd">Refund: '+rs(r.amount)+' (fees '+rs(r.base)+' ÷ 30 × '+r.n+')</div>':'<div class=m>'+rm[r.st]+'</div>')+'</div>'+(r.st=='ok'?'<button class="btn sm" data-a=refund data-q="'+rs(r.amount)+' ka refund credit lagayein?" data-id='+r.cid+'>Refund lagao</button>':'')+'</div>').join('')||empty('✅','Abhi koi refund nahi banta'));
+const rl=j.refunds||[],rm={ok:'',over:'Zyada din absent – refund nahi',cool:'Pichhla refund abhi liya hua hai – agle 2 mahine nahi',unpaid:'Pehle is mahine ki fees poori jama honi chahiye',exp:'Mahina khatam hone ke 5 din ke andar fees jama nahi hui – refund expire'};
+$('#rfd').innerHTML='<p class=mu style="font-size:.84rem;margin:0 0 12px">12 ghante: 1 se 5 din absent. 24 ghante: 1 se 7 din absent. Paisa wapas nahi hota, agli fees me se katta hai. Ek baar lene ke baad agle 2 mahine nahi. Mahina khatam hone ke 5 din ke andar fees jama ho tabhi refund milta hai.</p>'+(rl.map((r,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+(r.st=='ok'?'c':'w2')+'">'+r.seat+'</div><div><b>'+E(r.name)+'</b><span class=tag>'+(r.slots==7?'24 ghante':'12 ghante')+'</span><div class=m>'+dmy(r.start)+' se '+dmy(r.till)+' · '+r.n+' din absent (max '+r.max+')</div>'+(r.st=='ok'?'<div class="m crd">Refund: '+rs(r.amount)+' (fees '+rs(r.base)+' ÷ 30 × '+r.n+')</div>':'<div class=m>'+rm[r.st]+'</div>')+'</div>'+(r.st=='ok'?'<button class="btn sm" data-a=refund data-q="'+rs(r.amount)+' ka refund credit lagayein?" data-id='+r.cid+'>Refund lagao</button>':'')+'</div>').join('')||empty('✅','Abhi koi refund nahi banta'));
 $('#b7').textContent=rl.filter(r=>r.st=='ok').length;
 const due=fr.filter(r=>r.f.c=='due').length,warn=fr.filter(r=>r.f.c!='ok').length;
 $('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=due;$('#b2').textContent=warn;$('#b5').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;$('#b4').textContent=ab.filter(x=>x.date>=T).length;
@@ -1125,7 +1139,7 @@ document.addEventListener('input',e=>{if(e.target.id=='pd2')pcalc(1);if(e.target
 document.addEventListener('click',async e=>{const t=e.target;
 if(t.closest('[data-x]'))return mc();
 if(t.closest('#shr'))return sharePic();
-const rb=t.closest('[data-rc]');if(rb)return receipt(+rb.dataset.rc);
+const db=t.closest('[data-due]');if(db)return receipt(+db.dataset.due,1);const rb=t.closest('[data-rc]');if(rb)return receipt(+rb.dataset.rc);
 const kb=t.closest('[data-k2]');if(kb){PX.kind=kb.dataset.k2;return pcalc(1)}
 const m=t.closest('[data-m]');if(m){PM=m.dataset.m;$$('.mseg button').forEach(b=>b.classList.toggle('on',b==m));return}
 const pb=t.closest('[data-pay]');if(pb)return openPay(+pb.dataset.pay,pb.dataset.k||'pay');

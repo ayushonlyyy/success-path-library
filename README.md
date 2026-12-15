@@ -20,3 +20,7 @@ Roz subah cron chalta hai: mahina poora hone ke agle din student ko message. 7 d
 - Absent record 1 mahine tak admin me dikhta hai; uske baad cron (roz 8:00 IST) auto delete karta hai. Refund ginti `cycles.abs_n` me safe rehti hai.
 - Payment history 6 mahine baad auto delete (sirf poori chukayi hui). Baaki wali fees/payment delete nahi hoti.
 - Library photos (1 se 11): `assets/library.jpg`, `library1.jpg` ... `library10.jpg` (png/webp/jpeg bhi chalega). Ek se zyada ho to slideshow chalta hai. Photo na ho to frame chhupa rehta hai.
+
+## Refund 5 din rule + Due receipt
+- Absent refund tabhi milta hai jab mahina khatam hone ke 5 din ke andar agli fees jama ho. Uske baad refund expire (admin Refund tab me dikhta hai).
+- Fees tab me due / record-nahi wale student par "Due receipt" button: proof receipt (UNPAID), database me kuch nahi badalta.
