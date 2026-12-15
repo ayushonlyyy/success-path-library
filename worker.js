@@ -428,7 +428,7 @@ export default {
         if (post && p === '/api/admin/duereceipt') { // is mahine ki fees jama nahi hui: proof ke liye due receipt (database me kuch nahi badalta)
           const f = await env.DB.prepare("SELECT * FROM bookings WHERE id=? AND status='confirmed'").bind(+b.id).first();
           if (!f) return J({ error: 'Booking nahi mili' }, 404);
-          const today = istDate(0);
+          const today = isoOk(b.on) ? b.on : istDate(0);
           if (f.paid_till && f.paid_till >= today) return J({ error: 'Is student ki fees abhi due nahi hai' }, 400);
           const bal = (await openBal(env, f.id)).reduce((t, c) => t + Math.max(0, c.bal), 0), cr = Math.max(0, +f.credit || 0);
           const base = !f.paid_till && f.offer && OFFER[f.slots] ? OFFER[f.slots] : PRICE[f.slots] || 400, from = f.paid_till || today;
@@ -694,6 +694,11 @@ nav .btn{padding:10px 14px;font-size:.85rem;white-space:nowrap}@media(max-width:
 .ps .pf{color:var(--ok)}.ps .pb{color:var(--no)}.ps p{font-size:.75rem;margin-top:8px}
 /* photo frame + absent notice */
 .pc li.rfx{background:#0b2860;color:#ffd36a;font-weight:700;border:1px solid #ffd36a88;border-radius:10px;padding:7px 10px}.pc li.rfx:before{color:#ffd36a}
+.abl{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:10px}.abl li{background:var(--cd);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;font-size:.95rem;line-height:1.55}.abl li.wn{background:#e11d4814;border-color:#e11d48;color:var(--tx)}.abl li.wn b:first-child{color:#e11d48}
+.rl{display:grid;gap:12px;margin-top:18px}@media(min-width:700px){.rl{grid-template-columns:1fr 1fr}}
+.rl div{display:flex;gap:14px;align-items:flex-start;background:#e11d4812;border:1.5px solid #e11d4866;border-left:6px solid #e11d48;border-radius:16px;padding:14px 16px;font-size:1rem;line-height:1.5}
+.rl i{flex:none;width:34px;height:34px;border-radius:50%;background:#e11d48;color:#fff;font-style:normal;font-weight:800;display:grid;place-items:center}
+.rl b{color:#e11d48}.rln{margin-top:14px;font-weight:700;color:#e11d48;font-size:.9rem}
 .rfp{margin-top:16px}.rfp h3{font-size:1.05rem;font-weight:800}.rfp .rft{font-weight:700;color:var(--ac);margin:6px 0 4px}.rfp p{font-size:.92rem}
 .anote{display:grid;gap:4px;margin:20px 0 0;padding:16px 18px;text-decoration:none;border-radius:14px;background:#fff7e0;border:1.5px solid #f4c64d;color:#5b4300;box-sizing:border-box}
 .anote,.anote:hover{text-decoration:none}.anote b{font-size:1.02rem;color:#3d2c00}.anote span{font-size:.93rem;line-height:1.45}.anote i{font-style:normal;font-weight:800;color:var(--navy,#0b2860);font-size:.93rem}
@@ -818,7 +823,7 @@ input,select,textarea{font-size:16px}
 
 <main class="w" id="main">
 <div class="st rv"><div><b>34</b><span>Total seats</span></div><div><b>₹400</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
-<a class="anote" href="#absent"><b>📢 Absent lagana hai?</b><span>12 aur 24 ghante wale students yahan dabakar absent bataiye. Absent par refund bhi milta hai (2 mahine me 1 baar).</span><i>Absent lagayein →</i></a>
+<a class="anote" href="#absent"><b>📢 Absent lagana hai?</b><span>12 aur 24 ghante wale students yahan dabakar absent bataiye. Absent par refund bhi milta hai (fees 5 tarikh tak jama karein, 2 mahine me 1 baar).</span><i>Absent lagayein →</i></a>
 <section id="photo" hidden><div class="pfr" oncontextmenu="return false"><div class="pin"><div id="lpic"></div><div class="shd"></div><button class="pa pp" id="pp" aria-label="Pichhli photo">‹</button><button class="pa pn" id="pn" aria-label="Agli photo">›</button></div><div class="pdots" id="pdots"></div><div class="pcap">Belsand Best Library</div></div></section>
 <div class="qa"><a class="cd rv" href="#absent">${I.clock}<b>Absent batayein</b></a><a class="cd rv" style="--rd:.08s" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
@@ -833,13 +838,26 @@ input,select,textarea{font-size:16px}
 <section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Fees advance me aur 1 mahine ke liye hoti hai. Koi hidden charge nahi.</p>
 <div class="ofb">${I.sparkle}<span>New Join Offer: naye students ko pehle mahine 24 ghante sirf ₹${OFFER[7]}</span></div>
 <div class="pg"><div class="cd pc rv"><h3>6 ghante</h3><p class="mu">Subah ya dopahar – jo suit kare</p><div class="pr">₹${PRICE[1]} <small>/ mahina</small></div><ul><li>6 AM–12 PM ya 12 PM–6 PM</li><li>WiFi aur shaant mahaul</li><li>Mobile charging point</li></ul><button class="btn g blk" data-plan="0">6 ghante chunein</button></div>
-<div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹${PRICE[3]} <small>/ mahina</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Absent batane ki suvidha</li><li class="rfx">Absent par refund: 1 se 5 din ka paisa agli fees me se kat jata hai</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><button class="btn gold blk" data-plan="2">12 ghante chunein</button></div>
-<div class="cd pc gl rv" style="--rd:.2s"><span class="tag2">Best value</span><h3>24 ghante</h3><p class="mu">Din-raat, poora samay aapka</p><div class="pr">₹${PRICE[7]} <small>/ mahina</small></div><ul><li>Poore din-raat seat ka use</li><li>Sabse kam rate (≈ ₹33 / ghanta)</li><li>Absent batane ki suvidha</li><li class="rfx">Absent par refund: 1 se 7 din ka paisa agli fees me se kat jata hai</li><li>Padhai ya seat ki dikkat me owner ka support</li><li>Zarurat par kabhi bhi seat swap ho sakta hai</li><li>Din-raat kabhi bhi aana-jana</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><div class="of">NEW JOIN OFFER: pehla mahina sirf ₹${OFFER[7]}</div><button class="btn blk navy" data-plan="3">24 ghante chunein</button></div></div></section>
+<div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹${PRICE[3]} <small>/ mahina</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Absent batane ki suvidha</li><li class="rfx">Absent par refund: 1 se 5 din ka paisa agli fees me se kat jata hai. Shart: fees mahine ke pehle 5 din me jama karein</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><button class="btn gold blk" data-plan="2">12 ghante chunein</button></div>
+<div class="cd pc gl rv" style="--rd:.2s"><span class="tag2">Best value</span><h3>24 ghante</h3><p class="mu">Din-raat, poora samay aapka</p><div class="pr">₹${PRICE[7]} <small>/ mahina</small></div><ul><li>Poore din-raat seat ka use</li><li>Sabse kam rate (≈ ₹33 / ghanta)</li><li>Absent batane ki suvidha</li><li class="rfx">Absent par refund: 1 se 7 din ka paisa agli fees me se kat jata hai. Shart: fees mahine ke pehle 5 din me jama karein</li><li>Padhai ya seat ki dikkat me owner ka support</li><li>Zarurat par kabhi bhi seat swap ho sakta hai</li><li>Din-raat kabhi bhi aana-jana</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><div class="of">NEW JOIN OFFER: pehla mahina sirf ₹${OFFER[7]}</div><button class="btn blk navy" data-plan="3">24 ghante chunein</button></div></div></section>
 
-<section id="absent"><span class="ey rv">Absent</span><h2 class="sh2 rv">Aaj nahi aa rahe? Bata dijiye</h2><p class="sd rv">Ye option sirf <b>12 ghante</b> aur <b>24 ghante</b> wale students ke liye hai. Naam aur seat number likhiye, owner ko turant message chala jayega. Absent ka record 1 mahine tak rehta hai. 12 ghante me 1 se 5 din aur 24 ghante me 1 se 7 din absent par us din ka paisa agli fees me se kat jata hai. <b>12 ghante me 5 din aur 24 ghante me 7 din se zyada absent par ye feature kaam nahi karega.</b> Ye refund <b>2 mahine me sirf ek baar</b> milta hai.</p>
+<section id="absent"><span class="ey rv">Absent</span><h2 class="sh2 rv">Aaj nahi aa rahe? Bata dijiye</h2><p class="sd rv">Library nahi aa sakte? Yahin se bata dijiye. Ye suvidha sirf <b>12 ghante</b> aur <b>24 ghante</b> wale students ke liye hai.</p>
+<ul class="abl rv"><li><b>Kaise bataye?</b> Neeche apna naam aur seat number likhiye, phir "Absent mark karein" dabaiye. Owner ko turant message mil jayega.</li>
+<li><b>Kitne din ka paisa?</b> 12 ghante wale ko <b>1 se 5 din</b> aur 24 ghante wale ko <b>1 se 7 din</b> ke absent ka paisa milta hai. Isse zyada din absent hone par refund nahi milta.</li>
+<li><b>Paisa kaise milega?</b> Paisa haath me nahi milta. Agli mahine ki fees me se utna kam ho jata hai. Jaise: 12 ghante wale ne 3 din absent kiya, to agli fees me 3 din ka paisa kam lagega.</li>
+<li><b>Kitni baar?</b> Ye refund <b>2 mahine me sirf 1 baar</b> milta hai.</li>
+<li class="wn"><b>Zaroori baat:</b> agli fees mahina poora hone ke <b>5 din ke andar</b> jama karni hai. Jaise mahina 1 tarikh ko lagta hai to <b>5 tarikh tak</b> fees de dijiye. Der karne par refund khatam ho jata hai.</li>
+<li><b>Record:</b> aapka absent 1 mahine tak likha rehta hai.</li></ul>
 <div class="cd ab rv"><div class="gr2"><div><label for="an">Aapka naam</label><input id="an" placeholder="Booking wala naam" autocomplete="name" maxlength="60"></div><div><label for="as">Seat number</label><input id="as" placeholder="Jaise: 12" inputmode="numeric" maxlength="2"></div></div>
 <label for="ad">Kis din absent hain?</label><select id="ad"><option value="0">Aaj</option><option value="1">Kal</option></select><div class="err" id="aer"></div><button class="btn blk" id="abtn" style="margin-top:6px">${I.clock} Absent mark karein</button></div>
-<div class="cd rfp rv"><h3>• Absent money refund kaise milega</h3><p class="rft">Absent money refund process</p><p>Aapko Absent money refund tabhi mil payega jab aap apni monthly fees <b>samay par</b> jama karenge. Jaise: aapka month 1 tarikh ko lagta hai, to aap fees <b>5 tarikh tak ya usse pehle</b> jama kijiye, tabhi aapka Absent refund milega. Agar month lagne ke <b>5 din baad</b> fees jama karenge, to aapka Absent money refund <b>expire ho jayega</b>, nahi milega.</p></div></section>
+<div class="cd rfp rv"><h3>• Absent money refund kaise milega</h3><p class="rft">Absent money refund process</p><p>Refund tabhi milega jab aap <b>apni fees samay par</b> jama karenge. Jaise: aapka mahina <b>1 tarikh</b> ko lagta hai, to fees <b>5 tarikh tak ya usse pehle</b> de dijiye. Tabhi refund milega.</p><p>Agar mahina lagne ke <b>5 din baad</b> fees denge, to aapka refund <b>expire ho jayega</b> aur nahi milega.</p></div></section>
+<section id="rules"><span class="ey rv" style="color:#e11d48">Niyam</span><h2 class="sh2 rv">Rules aur Regulations</h2><p class="sd rv">Library me sabki padhai achhi ho, isliye ye niyam <b style="color:#e11d48">sabke liye zaroori</b> hain. Kripya inka palan karein.</p>
+<div class="rl rv"><div><i>1</i><span>Andar jane se pehle apna <b>phone silent</b> kar lein.</span></div>
+<div><i>2</i><span>Phone call <b>andar na uthayein</b>. Bahar aakar baat karein.</span></div>
+<div><i>3</i><span><b>Bina permission</b> kisi dusre ki seat ka saman na lein.</span></div>
+<div><i>4</i><span>Kisi se bahas ho to <b>khud jhagda na karein</b>. Owner se office me milein ya website se <b>complaint</b> darj karein.</span></div>
+<div><i>5</i><span><b>Saaf-safai</b> ka dhyaan khud rakhne ki koshish karein.</span></div>
+<div><i>6</i><span>Apne <b>saman ka dhyaan</b> khud rakhein.</span></div></div></section>
 
 <section id="how"><span class="ey rv">Kaise kaam karta hai</span><h2 class="sh2 rv">3 step me seat pakki</h2>
 <div class="stp"><div class="cd sp1 rv"><div class="n">1</div><h3>Seat chuniye</h3><p class="mu">Time slot select karke map se koi bhi hari seat dabaiye.</p></div>
@@ -1044,7 +1062,7 @@ body{background:var(--bg)}.w{max-width:880px}
 const FM=${JSON.stringify(FEE_T)};const SL=${JSON.stringify(SL)},PR=${JSON.stringify(PRICE)},OF=${JSON.stringify(OFFER)},MASK=[1,2,3,7],PUBN=${PUBLIC},$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let tok='',timer=0,RC=null;
 ${loadLogo}
 ${DRAW}
-async function receipt(id,due){mo('<h2>Receipt ban rahi hai…</h2>');const[ok,d]=await api(due?'duereceipt':'receipt',{id});if(!ok){mc();return toast(d.error||'Error',1)}
+async function receipt(id,due,on){mo('<h2>Receipt ban rahi hai…</h2>');const[ok,d]=await api(due?'duereceipt':'receipt',{id,on});if(!ok){mc();return toast(d.error||'Error',1)}
 try{await logoReady;const url=due?'':location.origin+'/r/'+d.key,cv=drawReceipt(d,LOGO,'${OWNER}',url);
 const blob=await new Promise(r=>cv.toBlob(r,'image/png'));RC={file:new File([blob],d.no+'.png',{type:'image/png'})};
 const msg=due?'Namaste '+d.name+', aapki Success Path Library ki fees ₹'+d.amount+' abhi tak jama nahi hui ('+d.months+'). Due receipt '+d.no+' bhej raha hu. Kripya fees jama kar dein.\\n– '+'${OWNER}'+', The Success Path Library':'Namaste '+d.name+', aapki fees ₹'+d.amount+' mil gayi. Receipt '+d.no+':\\n'+url+'\\n– '+'${OWNER}'+', The Success Path Library';
@@ -1139,7 +1157,8 @@ document.addEventListener('input',e=>{if(e.target.id=='pd2')pcalc(1);if(e.target
 document.addEventListener('click',async e=>{const t=e.target;
 if(t.closest('[data-x]'))return mc();
 if(t.closest('#shr'))return sharePic();
-const db=t.closest('[data-due]');if(db)return receipt(+db.dataset.due,1);const rb=t.closest('[data-rc]');if(rb)return receipt(+rb.dataset.rc);
+const db=t.closest('[data-due]');if(db){const x=D.bookings.find(q=>q.id==db.dataset.due);mo('<h2>Due receipt</h2><div class=chips><span>Seat '+x.seat+'</span><span>'+E(x.name)+'</span></div><label for=dd>Receipt ki date (khud badal sakte hain)</label><input id=dd type=date value='+D.today+'><div class=hint>Is date ko receipt par "Issued on" aur "Fees not received till" me likha jayega.</div><button class="btn blk" id=ddg data-id='+x.id+' style="margin-top:12px">Receipt banao</button><button class="btn g blk" data-x style="margin-top:10px">Cancel</button>');return}
+const dg=t.closest('#ddg');if(dg){const v=$('#dd').value;if(!v)return toast('Date chuniye',1);return receipt(+dg.dataset.id,1,v)}const rb=t.closest('[data-rc]');if(rb)return receipt(+rb.dataset.rc);
 const kb=t.closest('[data-k2]');if(kb){PX.kind=kb.dataset.k2;return pcalc(1)}
 const m=t.closest('[data-m]');if(m){PM=m.dataset.m;$$('.mseg button').forEach(b=>b.classList.toggle('on',b==m));return}
 const pb=t.closest('[data-pay]');if(pb)return openPay(+pb.dataset.pay,pb.dataset.k||'pay');
