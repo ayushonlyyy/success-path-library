@@ -441,12 +441,25 @@ const I = {
   heart: IC('<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>'),
 };
 
-const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">';
-const HEAD = '<meta name="theme-color" content="#090B0E"><link rel="icon" type="image/png" href="/favicon.png"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">' + FONT;
+const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,600;7..72,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">';
+const HEAD = '<meta name="theme-color" content="#F5F2EA"><link rel="icon" type="image/png" href="/favicon.png"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">' + FONT;
 
+const THEME = `
+:root,:root[data-t]{--bg:#F5F2EA;--cd:#fff;--tx:#17213A;--mu:#4F586B;--ac:#17213A;--ac2:#fff;--gold:#B08A3E;--bd:#E4DDCC;--ok:#2F6F4E;--pt:#8A5A0B;--no:#5D6472;--pu:#8A5A0B;--sh:0 12px 32px -22px rgba(60,45,15,.35);color-scheme:light}
+body{background:#F5F2EA;font-size:17px;line-height:1.6}
+h1,h2,h3{font-family:Literata,Georgia,serif;letter-spacing:-.01em}
+.cd{background:#fff;border:1px solid var(--bd);border-radius:16px;box-shadow:var(--sh)}
+.btn{min-height:52px;border-radius:12px;font-size:1rem;box-shadow:none}
+.btn.sm{min-height:44px}
+.btn.gold{background:#17213A;color:#fff}
+.btn.g{background:#fff;color:#17213A;border:1.5px solid #CFC5AC}
+input,select,textarea{min-height:52px;font-size:1rem;background:#fff;color:#17213A;border:1.5px solid #CFC5AC;border-radius:12px}
+:focus-visible{outline:3px solid #B08A3E;outline-offset:2px}
+#sp,#tg,#th,.stars{display:none!important}
+`;
 const CSS = `
-:root{--bg:#f3f6fc;--cd:#fff;--tx:#0e1938;--mu:#5a6590;--ac:#171D24;--ac2:#fff;--gold:#7896A8;--bd:#e1e7f5;--ok:#16a34a;--pt:#f59e0b;--no:#e11d48;--pu:#7c6ff0;--sh:0 18px 40px -22px rgba(11,40,96,.35);--ease:cubic-bezier(.2,.9,.3,1)}
-[data-t=dark]{--bg:#070d1f;--cd:#0e1730;--tx:#eaf0ff;--mu:#93a0c8;--ac:#7896A8;--ac2:#0b1a40;--bd:#1d2a4e;--sh:0 18px 40px -22px #000}
+:root{--bg:#f3f6fc;--cd:#fff;--tx:#0e1938;--mu:#5a6590;--ac:#17213A;--ac2:#fff;--gold:#B08A3E;--bd:#e1e7f5;--ok:#16a34a;--pt:#f59e0b;--no:#e11d48;--pu:#7c6ff0;--sh:0 18px 40px -22px rgba(11,40,96,.35);--ease:cubic-bezier(.2,.9,.3,1)}
+[data-t=dark]{--bg:#070d1f;--cd:#0e1730;--tx:#eaf0ff;--mu:#93a0c8;--ac:#B08A3E;--ac2:#0b1a40;--bd:#1d2a4e;--sh:0 18px 40px -22px #000}
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}html{scroll-behavior:smooth;scroll-padding-top:76px}
 body{font:16px/1.55 'Plus Jakarta Sans',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);transition:background .4s,color .4s;overflow-x:hidden}
 body.lock{overflow:hidden}
@@ -456,7 +469,7 @@ a{color:inherit}.ic{width:1.15em;height:1.15em;flex:none}
 .btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--ac);color:var(--ac2);border:0;border-radius:14px;padding:13px 20px;font-weight:700;cursor:pointer;text-decoration:none;transition:transform .2s var(--ease),box-shadow .25s,opacity .2s;box-shadow:0 10px 22px -12px var(--ac)}
 .btn:hover{transform:translateY(-2px);box-shadow:0 16px 28px -14px var(--ac)}.btn:active{transform:scale(.97)}
 .btn.g{background:transparent;color:var(--tx);border:1.5px solid var(--bd);box-shadow:none}.btn.g:hover{border-color:var(--ac);color:var(--ac)}
-.btn.gold{background:linear-gradient(135deg,#ffc94d,#7896A8);color:#171D24;box-shadow:0 12px 26px -10px #7896A8aa}
+.btn.gold{background:linear-gradient(135deg,#ffc94d,#B08A3E);color:#17213A;box-shadow:0 12px 26px -10px #B08A3Eaa}
 .btn.wa{background:#16a34a;color:#fff;box-shadow:0 10px 22px -12px #16a34a}
 .btn.sm{padding:8px 13px;font-size:.85rem;border-radius:11px}.btn.blk{width:100%}
 .btn:disabled{opacity:.6;pointer-events:none}
@@ -474,13 +487,10 @@ h1,h2,h3{line-height:1.15;letter-spacing:-.02em}.mu{color:var(--mu)}
 .rv{opacity:1}.js .rv{opacity:0;transform:translateY(26px);transition:opacity .8s var(--ease),transform .8s var(--ease);transition-delay:var(--rd,0s)}.js .rv.in{opacity:1;transform:none}
 .err{color:var(--no);font-size:.88rem;min-height:1.3em;margin-top:10px;font-weight:500}
 #toasts{position:fixed;left:0;right:0;bottom:22px;display:flex;flex-direction:column;align-items:center;gap:8px;z-index:200;pointer-events:none;padding:0 14px}
-.toast{background:#171D24;color:#fff;padding:12px 18px;border-radius:14px;font-weight:600;font-size:.92rem;box-shadow:0 16px 36px -12px #0008;animation:tin .45s var(--ease) both;display:flex;gap:8px;align-items:center}
+.toast{background:#17213A;color:#fff;padding:12px 18px;border-radius:14px;font-weight:600;font-size:.92rem;box-shadow:0 16px 36px -12px #0008;animation:tin .45s var(--ease) both;display:flex;gap:8px;align-items:center}
 .toast.bad{background:#be123c}.toast.out{animation:tout .35s forwards}
 @keyframes tin{from{opacity:0;transform:translateY(20px) scale(.92)}}@keyframes tout{to{opacity:0;transform:translateY(10px)}}
-@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
-:root,:root[data-t]{--bg:#090B0E;--cd:#101419;--tx:#F1F3F5;--mu:#A8B1BC;--ac:#7896A8;--ac2:#090B0E;--gold:#7896A8;--bd:#202832;--ok:#5F9B7A;--pt:#C39A5B;--no:#c4707a;--pu:#C39A5B;--sh:0 14px 30px -22px #000;color-scheme:dark}
-.pane.on{animation:fadein .25s ease}@keyframes fadein{from{opacity:0;transform:translateY(6px)}}
-.hall{background:#101419;border-style:solid;padding-left:8px;padding-right:8px}.stx{grid-template-columns:repeat(3,1fr)!important}`;
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}`;
 
 // Receipt ki photo (canvas) – admin aur verify page dono isi ko use karte hain.
 const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
@@ -563,7 +573,7 @@ const loadLogo = "const LOGO=new Image();LOGO.src='/logo-mark.png';const logoRea
 
 const RPAGE = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Receipt verify – The Success Path Library</title>${HEAD}${QRJS}
-<style>body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#f3f6fc;color:#0e1938;text-align:center;padding:16px}.s{max-width:520px;margin:0 auto 14px;padding:14px;border-radius:14px;font-weight:700;color:#fff;background:#16a34a}.s.no{background:#be123c}img{width:100%;max-width:520px;border-radius:14px;box-shadow:0 18px 40px -22px #0b286099}</style></head><body>
+<style>body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#F5F2EA;color:#17213A;text-align:center;padding:16px}.s{max-width:520px;margin:0 auto 14px;padding:14px;border-radius:14px;font-weight:700;color:#fff;background:#16a34a}.s.no{background:#be123c}img{width:100%;max-width:520px;border-radius:14px;box-shadow:0 18px 40px -22px #0b286099}</style></head><body>
 <div class="s" id="s">Check ho raha hai…</div><img id="im" alt="Fee receipt" hidden>
 <script>const d=__D__;${loadLogo}
 const s=document.getElementById('s');
@@ -578,9 +588,9 @@ const HOME = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta n
 <meta property="og:title" content="The Success Path Library"><meta property="og:description" content="Live seat availability aur online seat request – Kothi Chowk, Belsand."><meta property="og:image" content="__O__/og-image.png"><meta property="og:type" content="website">
 ${HEAD}
 
-<script>document.documentElement.classList.add('js');try{document.documentElement.dataset.t=localStorage.t||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
+<script>document.documentElement.classList.add('js');try{document.documentElement.dataset.t='light'}catch(e){}</script>
 <script>try{if(sessionStorage.seen)document.documentElement.classList.add('ns');sessionStorage.seen=1}catch(e){}</script>
-<noscript><style>#sp{display:none!important}:root,:root[data-t]{--bg:#090B0E;--cd:#101419;--tx:#F1F3F5;--mu:#A8B1BC;--ac:#7896A8;--ac2:#090B0E;--gold:#7896A8;--bd:#202832;--ok:#5F9B7A;--pt:#C39A5B;--no:#c4707a;--pu:#C39A5B;--sh:0 14px 30px -22px #000}.btn.gold{background:#7896A8;color:#090B0E;box-shadow:none}.stx{grid-template-columns:repeat(3,1fr)}#tt,.tt,[data-th],#th{display:none!important}
+<noscript><style>#sp{display:none!important}
 </style></noscript>
 <style>${CSS}
 /* splash */
@@ -688,8 +698,8 @@ section{padding:56px 0 0}
 .seat.pend i{background-image:url(/chair-pend.webp)}.seat.pend:after{content:"Pending";color:#d9b375}
 .seat.busy i{background-image:url(/chair-busy.webp)}.seat.busy:after{content:"Bhari";color:#A8B1BC}
 .seat.part{border-color:#C39A5B}.seat.part:after{content:"Aadha";color:#d9b375}
-.seat.sel{background:#263746;border-color:#7896A8}.seat.sel i{background-image:url(/chair-sel.webp)}.seat.sel:after{content:"Chuni";color:#b5cedd}
-.seat:hover{transform:translateY(-3px);border-color:#7896A8}.seat:active{transform:scale(.96)}
+.seat.sel{background:#263746;border-color:#B08A3E}.seat.sel i{background-image:url(/chair-sel.webp)}.seat.sel:after{content:"Chuni";color:#b5cedd}
+.seat:hover{transform:translateY(-3px);border-color:#B08A3E}.seat:active{transform:scale(.96)}
 .wv .seat{animation:pop .55s cubic-bezier(.3,1.6,.5,1) both;animation-delay:var(--d)}
 @keyframes pop{from{opacity:0;transform:scale(.3) translateY(14px)}}
 .door{width:90px;margin:12px auto 0;text-align:center;font-size:.7rem;font-weight:800;letter-spacing:.12em;color:var(--mu);border-top:3px solid var(--bd);padding-top:6px}
@@ -755,6 +765,31 @@ input,select,textarea{font-size:16px}
 .fw{bottom:calc(84px + env(safe-area-inset-bottom));width:50px;height:50px}#toasts{bottom:90px}footer{padding-bottom:130px}.qa{display:none}
 .row{gap:8px}.ai{flex-basis:12px}.hall{padding-left:8px;padding-right:8px}
 }
+
+nav,nav.sc{background:#F5F2EAf2;border-bottom:1px solid var(--bd);box-shadow:none}
+nav .br,nav .br small,nav.sc .br{color:#17213A}
+.hero{background:none;color:#17213A;overflow:visible}.hero:before,.hero:after,.hero h1:after{display:none}
+.hero h1{text-shadow:none;color:#17213A;font-size:clamp(2.3rem,7vw,4.2rem);line-height:1.08}.hero h1 em{color:#17213A;font-style:normal;background:none;-webkit-text-fill-color:currentColor}
+.hero p.lead,.own,.own b{color:var(--mu)}.pill{background:#fff;color:#2F6F4E;border:1px solid var(--bd)}
+.hero .btn.g,.hero .btn.g:hover{background:#fff;color:#17213A;border-color:#CFC5AC}
+.hc{background:#fff;color:#17213A;border:1px solid var(--bd);border-top:4px solid #B08A3E;border-radius:20px;box-shadow:var(--sh)}.hc .lb{color:#4F586B;opacity:1;font-size:1rem}.hc .big b{color:#2F6F4E;-webkit-text-fill-color:currentColor;background:none}
+.how{display:grid;gap:12px;margin:28px 0;padding:0;list-style:none;counter-reset:h}
+.how li{counter-increment:h;background:#fff;border:1px solid var(--bd);border-radius:14px;padding:16px;display:flex;gap:14px;align-items:center}
+.how li:before{content:counter(h);flex:none;width:40px;height:40px;border-radius:50%;background:#17213A;color:#fff;font-weight:800;display:grid;place-items:center}
+@media(min-width:760px){.how{grid-template-columns:repeat(3,1fr)}}
+.seg{background:#EEE9DC}.seg i{background:#17213A}.seg button{color:#17213A;min-height:56px}.seg button.on,#seg[data-k='3'] button.on{color:#fff}#seg[data-k='3'] i{background:#17213A}
+.hall{background:#FBF9F4;border:1px solid var(--bd)}
+.seat{background:#fff;border:1.5px solid #D9D0BA;color:#17213A;border-radius:12px}
+.seat:after{color:#2F6F4E;font-size:.72rem;font-weight:800}.seat.free{border-color:#8DB9A0}
+.seat.pend{background:#FFF6E3;border-color:#D7AA55}.seat.pend:after{color:#8A5A0B}
+.seat.busy{background:#E7E5E0;border-color:#C9C6BE}.seat.busy:after{color:#3F4654}
+.seat.part{border:2px dashed #B7832B}.seat.part:after{color:#8A5A0B}
+.seat.sel{background:#E5EEF7;border:3px solid #2E5E8C}.seat.sel:after{color:#1F4A73}
+.pc.hi,.pc.gl{background:#fff;color:#17213A}.pc.hi{border:2px solid #B08A3E}.pc.hi .mu,.pc.gl .mu{color:var(--mu)}.pc.hi li:before,.pc.gl li:before{color:#2F6F4E}.pc.hi .of,.pc.gl .of{background:#FBF3DF;border-color:#B08A3E;color:#6B4A0D}.pc.gl:after{display:none}
+.ofb{background:#FBF3DF;border:1px solid #D7BE85;color:#5C400B;box-shadow:none}
+footer{background:#17213A;color:#F5F2EA}
+.bn{grid-template-columns:repeat(4,1fr)!important}
+${THEME}
 </style></head><body>
 <div id="sp" aria-label="Loading"><div class="sp-in"><div class="sp-w"><div class="sp-c"><img src="/logo.png" alt="The Success Path Library" width="900" height="521"></div></div>
 <div class="sp-t">Success ki raah, yahin se ✦</div><div class="sp-b"><i></i></div></div></div>
@@ -776,7 +811,9 @@ input,select,textarea{font-size:16px}
 <section id="photo" hidden><div class="pfr" oncontextmenu="return false"><div class="pin"><div id="lpic"></div><div class="shd"></div><button class="pa pp" id="pp" aria-label="Pichhli photo">‹</button><button class="pa pn" id="pn" aria-label="Agli photo">›</button></div><div class="pdots" id="pdots"></div><div class="pcap">Belsand Best Library</div></div></section>
 <div class="qa"><a class="cd rv" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
-<section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Library hall me total 34 seats hain (seat 1 se 34).</p>
+<ol class="how"><li><b>Time chuniye</b></li><li><b>Khali kursi par dabaiye</b></li><li><b>Naam aur number bhejiye</b></li></ol>
+
+<section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari “Khali” kursi par dabaiye. Library hall me total 34 seats hain (seat 1 se 34).</p>
 <div class="sg"><div class="cd rv"><div class="mu" style="font-weight:600;font-size:.9rem">Time slot</div>
 <div class="seg" id="seg"><i></i><button class="on" data-i="0">Subah<small>6 AM–12 PM</small></button><button data-i="1">Dopahar<small>12 PM–6 PM</small></button><button data-i="2">12 ghante<small>6 AM–6 PM</small></button><button data-i="3">24 ghante<small>din-raat</small></button></div>
 <div class="fc"><b id="cnt2">–</b><span class="mu">seats free hain</span></div><button class="btn blk" id="qp" style="margin-top:12px">Koi bhi khali seat lein</button>
@@ -913,7 +950,7 @@ setInterval(()=>{if(!document.hidden)load()},30000);
 
 const ADMIN = `<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow">
 <title>Admin – The Success Path Library</title>${HEAD}${QRJS}
-<script>try{document.documentElement.dataset.t=localStorage.t||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
+<script>try{document.documentElement.dataset.t='light'}catch(e){}</script>
 <style>${CSS}
 body{background:var(--bg)}.w{max-width:880px}
 .top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--bd)}
@@ -933,12 +970,12 @@ body{background:var(--bg)}.w{max-width:880px}
 .tabs em{font-style:normal;background:var(--bg);color:var(--tx);border-radius:99px;font-size:.74rem;padding:1px 8px;min-width:22px;text-align:center}.tabs button.on em{background:#ffffff30;color:inherit}.tabs em.hot{background:var(--no);color:#fff}
 .pane{display:none}.pane.on{display:block;animation:up .45s var(--ease) both}
 .it{display:flex;gap:12px;align-items:center;padding:14px 0;border-top:1px solid var(--bd);animation:up .5s var(--ease) both;animation-delay:var(--d,0s)}.it:first-child,.sh+.fr>.it{border-top:0}.it>div{flex:1;min-width:0}.it>.sb{flex:none}
-.sb{width:46px;height:46px;border-radius:14px;flex:none;background:linear-gradient(135deg,#ffc94d,#7896A8);color:#171D24;display:grid;place-items:center;font-weight:800;font-size:1.05rem}
+.sb{width:46px;height:46px;border-radius:14px;flex:none;background:linear-gradient(135deg,#ffc94d,#B08A3E);color:#17213A;display:grid;place-items:center;font-weight:800;font-size:1.05rem}
 .sb.c,.sb.ok{background:linear-gradient(135deg,#34d57a,#16a34a);color:#fff}.sb.w2,.sb.due{background:linear-gradient(135deg,#f0577a,#be123c);color:#fff}.sb.nr{background:linear-gradient(135deg,#a3aed0,#6b779d);color:#fff}
 .it .m{font-size:.84rem;color:var(--mu)}.it .m a{color:var(--ac);font-weight:600;text-decoration:none}
 .fs{font-weight:700}.fs.due{color:var(--no)}.fs.soon{color:#d97706}.fs.ok{color:var(--ok)}.fs.nr{color:var(--mu)}
 .tag{font-size:.7rem;font-weight:800;padding:2px 9px;border-radius:99px;background:var(--pt);color:#000;margin-left:6px;vertical-align:middle}
-.tag.gd{background:linear-gradient(135deg,#b5cedd,#7896A8);color:#171D24}.tag.nv{background:#2c4fa8;color:#fff}.tag.nw{background:#16a34a;color:#fff}
+.tag.gd{background:linear-gradient(135deg,#b5cedd,#B08A3E);color:#17213A}.tag.nv{background:#2c4fa8;color:#fff}.tag.nw{background:#16a34a;color:#fff}
 .ac .btn{white-space:nowrap}.ac{display:flex;gap:6px;flex-direction:column}@media(min-width:520px){.ac{flex-direction:row;flex-wrap:wrap;justify-content:flex-end;max-width:260px}}
 .em{text-align:center;padding:34px 10px;color:var(--mu)}.em b{display:block;font-size:2rem}
 .gr{display:grid;gap:0}@media(min-width:520px){.gr{grid-template-columns:1fr 1fr;gap:0 12px}}
@@ -963,13 +1000,26 @@ body{background:var(--bg)}.w{max-width:880px}
 .smap{display:grid;grid-template-columns:repeat(auto-fill,minmax(60px,1fr));gap:8px;margin-top:10px}
 .smap button{border:1.5px solid var(--bd);background:var(--bg);color:var(--tx);border-radius:14px;padding:9px 2px 7px;font-weight:800;font-size:1rem;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;font-family:inherit}
 .smap small{font-size:.62rem;font-weight:700;opacity:.85;line-height:1.1}
-.smap .p{background:#7896A826;border-color:#7896A8}.smap .b{background:#16a34a26;border-color:#16a34a}.smap .d{background:#e11d4826;border-color:#e11d48}.smap .q{border-style:dashed;border-color:#f59e0b}
+.smap .p{background:#B08A3E26;border-color:#B08A3E}.smap .b{background:#16a34a26;border-color:#16a34a}.smap .d{background:#e11d4826;border-color:#e11d48}.smap .q{border-style:dashed;border-color:#f59e0b}
 .lgd{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:.76rem;font-weight:700;color:var(--mu);margin-top:12px}.lgd i{display:inline-block;width:11px;height:11px;border-radius:4px;margin-right:5px;vertical-align:-1px;border:1.5px solid}
 .tabs{position:sticky;top:66px;z-index:15;background:var(--bg);padding:8px 0;margin-top:12px}.tabs button{min-height:42px}
 #q{margin:0 0 10px;background:var(--cd);font-size:16px}
 .btn.sm{min-height:40px}.it .m a{display:inline-block;padding:4px 0}
 @media(max-width:519px){.it{flex-wrap:wrap}.it>.ac{flex-basis:100%;flex-direction:row;flex-wrap:wrap;padding-left:58px}.ac .btn{flex:1 1 auto;min-width:0;padding-left:12px;padding-right:12px}}
-:root,:root[data-t]{--bg:#090B0E;--cd:#101419;--tx:#F1F3F5;--mu:#A8B1BC;--ac:#7896A8;--ac2:#090B0E;--gold:#7896A8;--bd:#202832;--ok:#5F9B7A;--pt:#C39A5B;--no:#c4707a;--pu:#C39A5B;--sh:0 14px 30px -22px #000}.btn.gold{background:#7896A8;color:#090B0E;box-shadow:none}.stx{grid-template-columns:repeat(3,1fr)}#tt,.tt,[data-th],#th{display:none!important}
+${THEME}
+
+.top{background:#fff;border-bottom:1px solid var(--bd);color:#17213A}
+.stx{grid-template-columns:repeat(2,1fr)!important}.stx div{background:#fff;border:1px solid var(--bd);border-radius:14px}.stx b{color:#17213A}.stx span{font-size:.9rem}
+.tabs{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;overflow:visible;position:static}
+.tabs button{min-height:52px;border-radius:12px;background:#fff;color:#17213A;justify-content:center;font-size:.95rem}.tabs button.on{background:#17213A;color:#fff}
+.tabs button[data-p=nb]{background:#FBF3DF;border-color:#B08A3E}.tabs button[data-p=nb].on{background:#17213A}
+.sb{background:#EEE9DC;color:#17213A}.sb.c,.sb.ok{background:#DCEDE3;color:#1F5238}.sb.w2,.sb.due{background:#FBEBC8;color:#6B4A0D}
+.pm{display:flex;height:12px;border-radius:8px;overflow:hidden;background:#EEE9DC;margin:8px 0}.pm i{background:#2F6F4E}.pm i+i{background:#B08A3E}
+.mix{grid-column:2;font-size:.95rem;color:var(--mu);margin-bottom:14px}
+.ac .btn{justify-content:center}
+dialog.ask{margin:auto;border:0;border-radius:18px;padding:22px;width:min(92vw,400px);background:#fff;color:#17213A;box-shadow:0 30px 80px -30px #000a}dialog.ask::backdrop{background:#17213a99}dialog.ask p{font-size:1.1rem;font-weight:700;margin-bottom:18px}dialog.ask div{display:flex;gap:10px}dialog.ask button{flex:1}
+@media(min-width:760px){.stx{grid-template-columns:repeat(4,1fr)!important}}
+@media(min-width:960px){#app>.w{max-width:1240px;display:grid;grid-template-columns:220px minmax(0,1fr);column-gap:28px;align-content:start}#app>.w>*{grid-column:2}#app>.w>.tabs{grid-column:1;grid-row:1/span 30;grid-template-columns:1fr;align-self:start;position:sticky;top:90px;margin-top:18px}.tabs button{justify-content:space-between;text-align:left;padding:0 16px}}
 </style></head><body>
 <div id="boot" class="em" style="padding-top:30vh">Khul raha hai…</div>
 <div id="lg" class="w" hidden><div class="lgc"><img src="/logo.png" alt="The Success Path Library" width="260" height="150"><div class="cd" style="text-align:left"><h2 style="font-size:1.3rem">Admin login</h2><p class="mu" style="font-size:.9rem">Ek baar login kijiye, ye phone yaad rakhega.</p><label for="tk">Token</label><input id="tk" type="password" placeholder="Admin token" autocomplete="current-password"><div class="err" id="er"></div><button class="btn blk" id="go" style="margin-top:6px">Login</button></div></div></div>
@@ -977,8 +1027,9 @@ body{background:var(--bg)}.w{max-width:880px}
 <div class="top"><div class="w"><img src="/logo-mark.png" alt=""><div><b>Admin</b><small>Success Path Library</small></div><div class="sp"></div><button class="ib" id="th" aria-label="Theme">${I.moon}</button><button class="ib" id="lo" aria-label="Logout">${I.logout}</button></div></div>
 <div class="w">
 <div class="gt"><b id="gt1"></b><span id="gt2"></span></div>
-<div class="stx"><div data-go="pd"><b id="c1">0</b><span>Pending</span></div><div data-go="fe" style="animation-delay:.06s"><b id="c2">0</b><span>Fees due</span></div><div data-go="cp" style="animation-delay:.12s"><b id="c3">0</b><span>Complaint</span></div></div>
-<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Confirmed <em id="b5">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="bl">Blocked <em id="b6">0</em></button><button data-p="sx">Seats <em id="b8">0</em></button><button data-p="nb">+ Naya booking</button></div>
+<div class="stx"><div data-go="pd"><b id="c1">0</b><span>Nayi request</span></div><div data-go="fe" style="animation-delay:.06s"><b id="c2">0</b><span>Fees due</span></div><div data-go="cp" style="animation-delay:.12s"><b id="c3">0</b><span>Shikayat</span></div><div data-go="fe"><b id="c5">₹0</b><span>Is mahine mili fees</span></div></div>
+<div class="mix" id="mix"></div>
+<div class="tabs" id="tabs"><button class="on" data-p="pd">Nayi request <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Students <em id="b5">0</em></button><button data-p="cp">Shikayat <em id="b3">0</em></button><button data-p="bl">Blocked <em id="b6">0</em></button><button data-p="sx">Seats <em id="b8">0</em></button><button data-p="nb">+ Naya booking</button></div>
 <input id="q" type="search" placeholder="Naam, seat ya number se dhoondein" aria-label="Search">
 <div class="cd pane on" id="pd"></div><div class="cd pane" id="fe"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="bl"></div><div class="cd pane" id="sx"></div>
 <div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in ke liye – seat seedha confirmed hogi. Total 34 seats (1 se 34).</p>
@@ -1018,7 +1069,7 @@ if(!ok){$('#er').textContent=j.error||'Login nahi hua';tok='';return}enter(j)}
 async function boot(){const[ok,j,st]=await api('data');if(ok)return enter(j);if(st==0){$('#boot').textContent='Internet nahi hai. Dobara koshish ho rahi hai…';return setTimeout(boot,4000)}show(false);if(st!=401)$('#er').textContent=j.error||''}
 async function rf(q){const[ok,j]=await api('data');if(ok){ren(j);if(!q)toast('Refresh ho gaya')}}
 $('#go').onclick=login;$('#tk').onkeydown=e=>{if(e.key=='Enter')login()};
-$('#lo').onclick=async()=>{if(!confirm('Is phone se logout karein?'))return;const[ok,j]=await api('logout',{});if(ok)location.reload();else toast(j.error||'Error',1)};
+$('#lo').onclick=async()=>{if(!await ask('Is phone se logout karein?'))return;const[ok,j]=await api('logout',{});if(ok)location.reload();else toast(j.error||'Error',1)};
 $('#tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;$$('#tabs button').forEach(x=>x.classList.toggle('on',x==b));$$('.pane').forEach(p=>p.classList.toggle('on',p.id==b.dataset.p))};
 /* fees status */
 function fs(x){const T=D.today;if(!x.paid_till)return{c:'nr',t:'Fees record nahi daala',s:2};const d=diff(x.paid_till,T);
@@ -1044,6 +1095,7 @@ $('#fe').innerHTML=h+(fr.length?'':empty('💰','Abhi koi confirmed student nahi
 $('#cp').innerHTML=j.complaints.map((c,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+(c.seat||'!')+'</div><div><b>'+E(c.category)+'</b>'+(c.status=='open'?'<span class=tag>open</span>':'')+'<div>'+E(c.message)+'</div><div class=m>'+E(c.name)+' · <a href="tel:'+E(c.phone)+'">'+E(c.phone)+'</a> · '+ago(c.created_at)+'</div></div>'+(c.status=='open'?'<button class="btn sm" data-a=resolve data-id='+c.id+'>Resolved</button>':'')+'</div>').join('')||empty('✨','Koi complaint nahi');
 const due=fr.filter(r=>r.f.c=='due').length,warn=fr.filter(r=>r.f.c!='ok').length;
 $('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=due;$('#b2').textContent=warn;$('#b5').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;
+const mSum=m=>(j.stats||[]).filter(x=>x.mode===m).reduce((t,x)=>t+x.s,0),mCash=mSum('cash'),mUpi=mSum('upi'),mTot=mCash+mUpi;$('#c5').textContent=rs(mTot);$('#mix').innerHTML=mTot?'Cash '+rs(mCash)+' (hara), UPI '+rs(mUpi)+' (sunehra)<div class=pm><i style="width:'+mCash*100/mTot+'%"></i><i style="width:'+mUpi*100/mTot+'%"></i></div>':'';
 const bl=j.blocked||[];$('#b6').textContent=bl.length;
 $('#bl').innerHTML=bl.map(x=>'<div class=it><div class="sb nr">⛔</div><div><b style="word-break:break-all">'+E(x.ip.startsWith('d:')?'Phone · Code '+x.ip.slice(2,6):x.ip.replace(/^[an]:/,''))+'</b><div class=m>'+(x.ip.startsWith('a:')?'Galat admin token':'Zyada requests')+' · '+Math.ceil((x.until-Date.now()/1000)/3600)+' ghante baaki</div></div><button class="btn sm" data-a=unblock data-ip="'+E(x.ip)+'">Unblock</button></div>').join('')||empty('🛡️','Koi blocked nahi');
 const sm={};b.filter(x=>x.seat<=PUBN).forEach(x=>{(sm[x.seat]=sm[x.seat]||[]).push(x)});let nb=0,sh='';
@@ -1092,12 +1144,13 @@ if(sv||sk){const btn=sv||sk,a=Math.round(+$('#pa').value);if(sv&&!(a>0)){$('#pe'
 btn.disabled=1;btn.classList.add('ld');const body={id:PX.id};if(sv){body.amount=a;body.mode=PM;body.paid_on=$('#pd2').value||D.today;body.kind=PX.kind}
 const[ok,j]=await api(PX.k=='confirm'?'confirm':'pay',body);if(!ok){$('#pe').textContent=j.error||'Error';btn.disabled=0;btn.classList.remove('ld');return}
 mc();toast(sv?rs(a)+' mile'+(j.till?' · '+dmy(j.till)+' tak':''):'Seat confirm ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id);return}
-const b=t.closest('[data-a]');if(!b)return;if(b.dataset.q&&!confirm(b.dataset.q))return;b.disabled=1;b.classList.add('ld');
+const b=t.closest('[data-a]');if(!b)return;if(b.dataset.q&&!await ask(b.dataset.q))return;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api(b.dataset.a,{id:+b.dataset.id,ip:b.dataset.ip});if(!ok){toast(j.error||'Error',1);b.disabled=0;b.classList.remove('ld');return}
 toast({free:'Seat free ho gayi',resolve:'Complaint resolved ✓',undopay:'Payment undo ho gayi',unblock:'Unblock ho gaya',inform:'Update ho gaya ✓',remindtest:'Telegram check kijiye ✓'}[b.dataset.a]||'Done');rf(true)});
 $('#rs').onclick=async()=>{const b=$('#rs'),v=+$('#t').value,md=$('#md2').value;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api('book',{seat:$('#s').value,plan:v==3?'24h':v==2?'12h':'6h',slot:v,name:$('#n').value,phone:$('#p').value,address:$('#ad').value,amount:md?$('#am').value:0,mode:md});b.disabled=0;b.classList.remove('ld');
 if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p','ad'].forEach(i=>$('#'+i).value='');hintA();toast('Seat reserve ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id)};
+function ask(q){return new Promise(res=>{const d=document.createElement('dialog');d.className='ask';d.innerHTML='<p></p><div><button class="btn g" value=no>Nahi</button><button class="btn" value=yes>Haan</button></div>';d.querySelector('p').textContent=q;d.onclick=e=>{const b=e.target.closest('button');if(b)d.close(b.value)};d.onclose=()=>{res(d.returnValue==='yes');d.remove()};document.body.appendChild(d);d.showModal()})}
 function find(){const v=$('#q').value.trim().toLowerCase();$$('#pd .it,#cf .it,#cp .it,#fe .fr').forEach(el=>{const t=el.querySelector('.it')||el,sb=t.querySelector('.sb'),m=!v||(/^\\d{1,2}$/.test(v)?sb&&sb.textContent==v:el.textContent.toLowerCase().includes(v));el.style.display=m?'':'none'})}
 $('#q').oninput=find;
 function go(p){const b=$('#tabs button[data-p='+p+']');if(b)b.click()}
