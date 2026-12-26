@@ -808,7 +808,7 @@ ${THEME}
 
 <main class="w" id="main">
 <div class="st rv"><div><b>34</b><span>Total seats</span></div><div><b>₹400</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
-<section id="photo" hidden><div class="pfr" oncontextmenu="return false"><div class="pin"><div id="lpic"></div><div class="shd"></div><button class="pa pp" id="pp" aria-label="Pichhli photo">‹</button><button class="pa pn" id="pn" aria-label="Agli photo">›</button></div><div class="pdots" id="pdots"></div><div class="pcap">Belsand Best Library</div></div></section>
+<section id="photo" hidden><div class="pfr" oncontextmenu="return false"><div class="pin"><div id="lpic"></div><div class="shd"></div><button class="pa pp" id="pp" aria-label="Pichhli photo">‹</button><button class="pa pn" id="pnext" aria-label="Agli photo">›</button></div><div class="pdots" id="pdots"></div><div class="pcap">Belsand Best Library</div></div></section>
 <div class="qa"><a class="cd rv" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
 <ol class="how"><li><b>Time chuniye</b></li><li><b>Khali kursi par dabaiye</b></li><li><b>Naam aur number bhejiye</b></li></ol>
@@ -878,7 +878,7 @@ const ims=[...box.querySelectorAll('img')];sec.hidden=false;if(l.length<2)return
 const dots=document.getElementById('pdots');dots.innerHTML=l.map((_,k)=>'<i'+(k?'':' class="on"')+'></i>').join('');let c=0,t;
 const go=n=>{c=(n+ims.length)%ims.length;ims.forEach((x,k)=>x.classList.toggle('on',k==c));[...dots.children].forEach((x,k)=>x.classList.toggle('on',k==c))},run=()=>{clearInterval(t);t=setInterval(()=>go(c+1),4000)};run();
 let x0=null;box.parentNode.addEventListener('touchstart',e=>{x0=e.touches[0].clientX},{passive:true});box.parentNode.addEventListener('touchend',e=>{if(x0===null)return;const d=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(d)>40){go(c+(d<0?1:-1));run()}});
-document.getElementById('pp').onclick=()=>{go(c-1);run()};document.getElementById('pn').onclick=()=>{go(c+1);run()}})})();
+document.getElementById('pp').onclick=()=>{go(c-1);run()};document.getElementById('pnext').onclick=()=>{go(c+1);run()}})})();
 /* reveal */
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
 $$('.rv').forEach(e=>io.observe(e));
