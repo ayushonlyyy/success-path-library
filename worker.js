@@ -30,7 +30,6 @@ const isoOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(Date.
 let ready = null;
 function ensure(env) {
   if (!ready) ready = (async () => {
-    await env.DB.prepare('CREATE TABLE IF NOT EXISTS absences(id INTEGER PRIMARY KEY AUTOINCREMENT,seat INTEGER NOT NULL,name TEXT,slots INTEGER,date TEXT NOT NULL,created_at INTEGER DEFAULT (unixepoch()))').run();
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY AUTOINCREMENT,booking_id INTEGER,seat INTEGER,name TEXT,phone TEXT,slots INTEGER,amount INTEGER NOT NULL,mode TEXT,paid_on TEXT NOT NULL,valid_from TEXT,valid_till TEXT,created_at INTEGER DEFAULT (unixepoch()))').run();
     for (const q of [
       'ALTER TABLE bookings ADD COLUMN address TEXT',
@@ -41,23 +40,19 @@ function ensure(env) {
       'ALTER TABLE bookings ADD COLUMN wa_at TEXT',
       'ALTER TABLE bookings ADD COLUMN inf_for TEXT',
       'ALTER TABLE bookings ADD COLUMN ex_for TEXT',
-      'ALTER TABLE bookings ADD COLUMN credit INTEGER DEFAULT 0',
-      'ALTER TABLE bookings ADD COLUMN ref_on TEXT',
-      'ALTER TABLE payments ADD COLUMN credit_used INTEGER DEFAULT 0',
     ]) {
       try { await env.DB.prepare(q).run(); }
       catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; }
     }
-    // fees ke mahine (cycle) aur har payment ka hissa: partial payment, 2 mahine ek saath, refund isi par chalte hain
-    await env.DB.prepare('CREATE TABLE IF NOT EXISTS cycles(id INTEGER PRIMARY KEY AUTOINCREMENT,booking_id INTEGER NOT NULL,start TEXT NOT NULL,till TEXT NOT NULL,label TEXT,base INTEGER NOT NULL,due INTEGER NOT NULL,pay_id INTEGER,missed INTEGER DEFAULT 0,refunded INTEGER DEFAULT 0,abs_n INTEGER DEFAULT 0)').run();
-    try { await env.DB.prepare('ALTER TABLE cycles ADD COLUMN abs_n INTEGER DEFAULT 0').run(); } catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; }
+    // fees ke mahine (cycle) aur har payment ka hissa: partial payment, 2 mahine ek saath isi par chalte hain
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS cycles(id INTEGER PRIMARY KEY AUTOINCREMENT,booking_id INTEGER NOT NULL,start TEXT NOT NULL,till TEXT NOT NULL,label TEXT,base INTEGER NOT NULL,due INTEGER NOT NULL,pay_id INTEGER,missed INTEGER DEFAULT 0)').run();
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS pay_alloc(id INTEGER PRIMARY KEY AUTOINCREMENT,payment_id INTEGER NOT NULL,cycle_id INTEGER NOT NULL,amount INTEGER NOT NULL)').run();
     await env.DB.prepare('CREATE TABLE IF NOT EXISTS hits(ip TEXT PRIMARY KEY,n INTEGER,start INTEGER,until INTEGER DEFAULT 0)').run();
   })().catch((e) => { ready = null; throw e; });
   return ready;
 }
 
-// Spam rok: ek device (phone) se 24 ghante me 4 request (book / absent / complaint). 5vi par 24 ghante block.
+// Spam rok: ek device (phone) se 24 ghante me 4 request (book / complaint). 5vi par 24 ghante block.
 // NET_LIMIT sirf backup hai: cookie delete karke baar baar bhejne walon ke liye (poore WiFi / network par).
 const LIMIT = 4, NET_LIMIT = 30, DAY = 86400;
 // Device ki pehchaan: signed cookie, jo website kholte hi lagti hai.
@@ -108,7 +103,6 @@ async function tg(env, text) {
 // Fees record. Har payment ek ya zyada "cycle" (fees ka mahina) me jaati hai:
 //  - pehle purana baaki (oldest first), phir naya mahina. Jitna diya utna hi record hota hai (partial chalta hai).
 //  - kind: 'm1' = naya 1 mahina (payment date se 1 mahina), 'm2' = late hone par pichhla + naya mahina, 'bal' = sirf pichhla baaki.
-//  - refund credit naye mahine ki fees me se kat jata hai.
 async function openBal(env, bookingId) {
   return (await env.DB.prepare('SELECT c.id,c.start,c.till,c.label,c.due,c.due-COALESCE((SELECT SUM(a.amount) FROM pay_alloc a WHERE a.cycle_id=c.id),0) AS bal FROM cycles c WHERE c.booking_id=? ORDER BY c.start,c.id').bind(bookingId).all()).results.filter((c) => c.bal > 0);
 }
@@ -117,7 +111,7 @@ async function addPayment(env, bk, amount, mode, paidOn, kind) {
   const on = isoOk(paidOn) && paidOn <= istDate(0) ? paidOn : istDate(0);
   const f = await env.DB.prepare('SELECT * FROM bookings WHERE id=?').bind(bk.id).first();
   if (!f) return { error: 'Booking nahi mili', code: 404 };
-  const paidTill = f.paid_till || null, credit = Math.max(0, +f.credit || 0), slots = f.slots;
+  const paidTill = f.paid_till || null, slots = f.slots;
   const old = await openBal(env, f.id), oldSum = old.reduce((t, c) => t + c.bal, 0);
   const news = [];
   if (kind === 'bal') {
@@ -131,12 +125,10 @@ async function addPayment(env, bk, amount, mode, paidOn, kind) {
     }
     news.push({ start: on, till: addMonth(on), label: mname(on), base, missed: 0 });
   }
-  let cu = 0;
-  if (news.length && credit > 0) { const t = news[news.length - 1]; cu = Math.min(credit, t.base); t.due = t.base - cu; }
   news.forEach((n) => { if (n.due == null) n.due = n.base; });
   const vf = news.length ? news[news.length - 1].start : old[0].start, vt = news.length ? news[news.length - 1].till : old[old.length - 1].till;
-  const r = await env.DB.prepare('INSERT INTO payments(booking_id,seat,name,phone,slots,amount,mode,paid_on,valid_from,valid_till,rk,credit_used) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(f.id, f.seat, f.name, f.phone, slots, amount, mode === 'upi' ? 'upi' : 'cash', on, vf, vt, rkey(), cu).run();
+  const r = await env.DB.prepare('INSERT INTO payments(booking_id,seat,name,phone,slots,amount,mode,paid_on,valid_from,valid_till,rk) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(f.id, f.seat, f.name, f.phone, slots, amount, mode === 'upi' ? 'upi' : 'cash', on, vf, vt, rkey()).run();
   const pid = r.meta.last_row_id;
   let left = amount; const al = [];
   for (const c of old) { const x = Math.min(left, c.bal); if (x > 0) { al.push([c.id, x]); left -= x; } }
@@ -152,7 +144,7 @@ async function addPayment(env, bk, amount, mode, paidOn, kind) {
   }
   for (const [cid, x] of al) await env.DB.prepare('INSERT INTO pay_alloc(payment_id,cycle_id,amount) VALUES(?,?,?)').bind(pid, cid, x).run();
   const till = news.length ? news[news.length - 1].till : paidTill;
-  if (news.length) await env.DB.prepare('UPDATE bookings SET paid_till=?,credit=? WHERE id=?').bind(till, credit - cu, f.id).run();
+  if (news.length) await env.DB.prepare('UPDATE bookings SET paid_till=? WHERE id=?').bind(till, f.id).run();
   return { till, pay_id: pid };
 }
 const rkey = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20);
@@ -167,18 +159,7 @@ async function rdata(env, x, key) {
   const due = cy.reduce((t, c) => t + c.due, 0), paid = hs.reduce((t, h) => t + h.s, 0);
   return { ...d, months: cy.map((c) => c.label).join(', '), due, paid, bal: Math.max(0, due - paid), hist: hs.map((h) => [h.d, h.s]) };
 }
-// Absent refund: sirf 12 ghante (max 5 din) aur 24 ghante (max 7 din). Paisa wapas nahi, agle mahine ki fees me se katta hai.
-// Refund lene ke baad agle 2 mahine nahi. Isse zyada din absent to koi refund nahi.
-async function refundList(env, today) {
-  const rows = (await env.DB.prepare("SELECT c.id cid,c.start,c.till,c.base,c.due,b.seat,b.name,b.slots,b.ref_on,(SELECT COALESCE(SUM(a.amount),0) FROM pay_alloc a WHERE a.cycle_id=c.id) paid,MAX(COALESCE(c.abs_n,0),(SELECT COUNT(*) FROM absences x WHERE x.seat=b.seat AND x.date>=c.start AND x.date<c.till)) n FROM cycles c JOIN bookings b ON b.id=c.booking_id WHERE b.status='confirmed' AND (b.slots&3)=3 AND c.refunded=0 AND c.missed=0 AND c.till<=? AND c.till>=? ORDER BY c.till DESC").bind(today, addDays(today, -60)).all()).results;
-  return rows.filter((r) => r.n > 0).map((r) => {
-    const max = r.slots === 7 ? 7 : 5, cool = r.ref_on ? addMonth(addMonth(r.ref_on)) : null;
-    const st = r.n > max ? 'over' : today > addDays(r.till, 5) ? 'exp' : cool && today < cool ? 'cool' : r.paid < r.due ? 'unpaid' : 'ok';
-    return { ...r, max, cool, st, amount: Math.round((r.base * r.n) / 30) };
-  });
-}
 const amt = (v) => { const n = Math.round(+v); return n > 0 && n <= 50000 ? n : 0; };
-
 async function book(b, env, ctx, admin) {
   const plan = b.plan === '24h' ? '24h' : b.plan === '12h' ? '12h' : '6h';
   const seat = +b.seat, slot = +b.slot;
@@ -210,42 +191,17 @@ async function book(b, env, ctx, admin) {
   return J({ ok: true, ...paid });
 }
 
-// Absent: sirf confirmed 12 ghante / 24 ghante wale students. Naam + seat number match hona chahiye.
-// Roz safai: absent record 1 mahine baad, payment history (receipt) 6 mahine baad apne aap delete.
+// Roz safai: 6 mahine purani poori chukayi payment history hatti hai. Pichhle 90 din me bani receipt kabhi delete nahi hoti.
 // Jis mahine ki fees ka kuch paisa abhi baaki hai (due), uska record delete nahi hota.
 const subMonths = (iso, n) => { const [y, m, d] = iso.split('-').map(Number), t = new Date(Date.UTC(y, m - 1 - n, 1)), last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate(); return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), Math.min(d, last))).toISOString().slice(0, 10); };
 async function cleanup(env) {
   await ensure(env);
-  const today = istDate(0), absCut = addDays(today, -31), payCut = subMonths(today, 6);
-  await env.DB.prepare('DELETE FROM absences WHERE date<?').bind(absCut).run();
+  const today = istDate(0), payCut = subMonths(today, 6);
   // pehle poori tarah chukaye hue purane mahine hatao, phir unke bachhe hue allocs, phir purani payments
-  await env.DB.prepare('DELETE FROM cycles WHERE till<? AND COALESCE((SELECT SUM(a.amount) FROM pay_alloc a WHERE a.cycle_id=cycles.id),0)>=due').bind(payCut).run();
+  await env.DB.prepare('DELETE FROM cycles WHERE till<? AND COALESCE((SELECT SUM(a.amount) FROM pay_alloc a WHERE a.cycle_id=cycles.id),0)>=due AND NOT EXISTS (SELECT 1 FROM pay_alloc a JOIN payments p ON p.id=a.payment_id WHERE a.cycle_id=cycles.id AND p.created_at>unixepoch()-7776000)').bind(payCut).run();
   await env.DB.prepare('DELETE FROM pay_alloc WHERE cycle_id NOT IN (SELECT id FROM cycles)').run();
-  await env.DB.prepare('DELETE FROM payments WHERE paid_on<? AND id NOT IN (SELECT payment_id FROM pay_alloc)').bind(payCut).run();
+  await env.DB.prepare('DELETE FROM payments WHERE paid_on<? AND created_at<unixepoch()-7776000 AND id NOT IN (SELECT payment_id FROM pay_alloc)').bind(payCut).run();
 }
-async function absent(b, env, ctx) {
-  const seat = +b.seat, off = +b.day === 1 ? 1 : 0, name = String(b.name || '').trim().slice(0, 60);
-  if (!(seat >= 1 && seat <= TOTAL)) return J({ error: 'Seat number galat hai' }, 400);
-  if (name.length < 2) return J({ error: 'Apna naam likhiye' }, 400);
-  const rows = (await env.DB.prepare("SELECT id,name,slots FROM bookings WHERE seat=? AND status='confirmed'").bind(seat).all()).results;
-  if (!rows.length) {
-    const pn = await env.DB.prepare("SELECT 1 FROM bookings WHERE seat=? AND status='pending' AND created_at>unixepoch()-86400").bind(seat).first();
-    return J({ error: pn ? 'Is seat ki booking abhi confirm nahi hui. Owner se baat kijiye.' : 'Is seat par koi booking nahi mili. Seat number check kijiye.' }, 404);
-  }
-  const el = rows.filter((r) => (r.slots & 3) === 3);
-  if (!el.length) return J({ error: 'Absent option sirf 12 ghante aur 24 ghante wale students ke liye hai.' }, 403);
-  const hit = el.find((r) => same(r.name, name));
-  if (!hit) return J({ error: 'Seat number aur naam match nahi hua. Booking me jo naam diya tha wahi likhiye.' }, 404);
-  const date = istDate(off);
-  const dup = await env.DB.prepare('SELECT 1 FROM absences WHERE seat=? AND date=?').bind(seat, date).first();
-  if (dup) return J({ error: 'Is seat ka absent ' + dlabel(date, off) + ' ke liye pehle se mark hai' }, 409);
-  await env.DB.prepare('INSERT INTO absences(seat,name,slots,date) VALUES(?,?,?,?)').bind(seat, hit.name, hit.slots, date).run();
-  await env.DB.prepare("UPDATE cycles SET abs_n=COALESCE(abs_n,0)+1 WHERE id=(SELECT c.id FROM cycles c WHERE c.booking_id=? AND c.missed=0 AND c.start<=? AND c.till>? ORDER BY c.id DESC LIMIT 1)").bind(hit.id, date, date).run();
-  ctx.waitUntil(tg(env, '🚫 Seat ' + seat + ' absent hai\nNaam: ' + hit.name + '\nTiming: ' + label(hit.slots) + '\nDin: ' + dlabel(date, off)));
-  return J({ ok: true, seat, date: dlabel(date, off) });
-}
-
-// Complaint sirf admission wale student ki: registered mobile + naam dono match hone chahiye.
 async function complaint(b, env, ctx) {
   const msg = String(b.message || '').trim().slice(0, 500), name = String(b.name || '').trim().slice(0, 60), phone = ph(b.phone);
   const cat = String(b.category || 'Other').slice(0, 20);
@@ -355,14 +311,13 @@ export default {
       }
       if (p.startsWith('/api/')) await ensure(env);
       if (p === '/api/seats') return J((await env.DB.prepare('SELECT seat,slots,status FROM bookings WHERE ' + ACTIVE).all()).results);
-      if (post && (p === '/api/book' || p === '/api/absent' || p === '/api/complaint')) {
+      if (post && (p === '/api/book' || p === '/api/complaint')) {
         if (!(await hasCookie(req, env))) {
           const id = await devId(req, env), key = id ? 'd:' + id : ipKey(req);
           if (await hit(env, key)) return blocked(id && id.slice(0, 4));
           if (await hit(env, 'n:' + ipKey(req), NET_LIMIT)) return blocked();
         }
         if (p === '/api/book') return book(await req.json(), env, ctx, false);
-        if (p === '/api/absent') return absent(await req.json(), env, ctx);
         return complaint(await req.json(), env, ctx);
       }
       if (post && p === '/api/admin/logout') {
@@ -388,9 +343,7 @@ export default {
             today,
             blocked: (await env.DB.prepare('SELECT ip,until FROM hits WHERE until>unixepoch() ORDER BY until DESC LIMIT 100').all()).results,
             bookings: (await env.DB.prepare('SELECT b.*,COALESCE((SELECT SUM(c.due) FROM cycles c WHERE c.booking_id=b.id),0)-COALESCE((SELECT SUM(a.amount) FROM pay_alloc a JOIN cycles c ON c.id=a.cycle_id WHERE c.booking_id=b.id),0) AS bal FROM bookings b WHERE ' + ACTIVE.replace(/status/g, 'b.status').replace(/created_at/g, 'b.created_at') + ' ORDER BY b.seat').all()).results,
-            refunds: await refundList(env, today),
             complaints: (await env.DB.prepare("SELECT * FROM complaints ORDER BY (status='open') DESC, id DESC LIMIT 50").all()).results,
-            absences: (await env.DB.prepare('SELECT * FROM absences WHERE date>=? ORDER BY date DESC, id DESC LIMIT 400').bind(addDays(today, -31)).all()).results,
             payments: (await env.DB.prepare('SELECT p.*,(SELECT group_concat(c.label,\', \') FROM pay_alloc a JOIN cycles c ON c.id=a.cycle_id WHERE a.payment_id=p.id) AS months FROM payments p ORDER BY p.id DESC LIMIT 500').all()).results,
             stats: (await env.DB.prepare('SELECT mode, SUM(amount) s, COUNT(*) c FROM payments WHERE paid_on>=? GROUP BY mode').bind(today.slice(0, 7) + '-01').all()).results,
           });
@@ -430,9 +383,9 @@ export default {
           if (!f) return J({ error: 'Booking nahi mili' }, 404);
           const today = isoOk(b.on) ? b.on : istDate(0);
           if (f.paid_till && f.paid_till >= today) return J({ error: 'Is student ki fees abhi due nahi hai' }, 400);
-          const bal = (await openBal(env, f.id)).reduce((t, c) => t + Math.max(0, c.bal), 0), cr = Math.max(0, +f.credit || 0);
+          const bal = (await openBal(env, f.id)).reduce((t, c) => t + Math.max(0, c.bal), 0);
           const base = !f.paid_till && f.offer && OFFER[f.slots] ? OFFER[f.slots] : PRICE[f.slots] || 400, from = f.paid_till || today;
-          const amount = bal + base - Math.min(cr, base);
+          const amount = bal + base;
           return J({ isdue: 1, no: 'DUE-' + today.replace(/-/g, '') + '-' + String(f.id).padStart(4, '0'), name: f.name, seat: f.seat, plan: label(f.slots), phone: f.phone, amount,
             on: today, from, till: addMonth(from), months: mname(from) + (bal ? ' + pichhla baaki' : ''), mode: '', bal });
         }
@@ -445,15 +398,7 @@ export default {
           await env.DB.prepare('DELETE FROM cycles WHERE pay_id=?').bind(pay.id).run();
           await env.DB.prepare('DELETE FROM payments WHERE id=?').bind(pay.id).run();
           const t2 = await env.DB.prepare('SELECT MAX(valid_till) t FROM payments WHERE booking_id=?').bind(pay.booking_id).first();
-          await env.DB.prepare('UPDATE bookings SET paid_till=?,credit=COALESCE(credit,0)+? WHERE id=?').bind((t2 && t2.t) || null, +pay.credit_used || 0, pay.booking_id).run();
-          return J({ ok: true });
-        }
-        if (post && p === '/api/admin/refund') {
-          const r = (await refundList(env, istDate(0))).find((q) => q.cid === +b.id);
-          if (!r || r.st !== 'ok') return J({ error: 'Is student ko abhi refund nahi mil sakta' }, 400);
-          await env.DB.prepare('UPDATE bookings SET credit=COALESCE(credit,0)+?,ref_on=? WHERE id=(SELECT booking_id FROM cycles WHERE id=?)').bind(r.amount, istDate(0), r.cid).run();
-          await env.DB.prepare('UPDATE cycles SET refunded=1 WHERE id=?').bind(r.cid).run();
-          ctx.waitUntil(tg(env, '💸 Refund credit laga\nSeat ' + r.seat + ' ' + r.name + '\n' + r.n + ' din absent · ₹' + r.amount + ' agli fees me se katega'));
+          await env.DB.prepare('UPDATE bookings SET paid_till=? WHERE id=?').bind((t2 && t2.t) || null, pay.booking_id).run();
           return J({ ok: true });
         }
         if (post && p === '/api/admin/remindtest') { // sirf test: ek seat ka reminder link Telegram par bhejta hai, database nahi badalta
@@ -497,11 +442,11 @@ const I = {
 };
 
 const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">';
-const HEAD = '<meta name="theme-color" content="#0b2860"><link rel="icon" type="image/png" href="/favicon.png"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">' + FONT;
+const HEAD = '<meta name="theme-color" content="#090B0E"><link rel="icon" type="image/png" href="/favicon.png"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">' + FONT;
 
 const CSS = `
-:root{--bg:#f3f6fc;--cd:#fff;--tx:#0e1938;--mu:#5a6590;--ac:#0b2860;--ac2:#fff;--gold:#fbb117;--bd:#e1e7f5;--ok:#16a34a;--pt:#f59e0b;--no:#e11d48;--pu:#7c6ff0;--sh:0 18px 40px -22px rgba(11,40,96,.35);--ease:cubic-bezier(.2,.9,.3,1)}
-[data-t=dark]{--bg:#070d1f;--cd:#0e1730;--tx:#eaf0ff;--mu:#93a0c8;--ac:#fbb117;--ac2:#0b1a40;--bd:#1d2a4e;--sh:0 18px 40px -22px #000}
+:root{--bg:#f3f6fc;--cd:#fff;--tx:#0e1938;--mu:#5a6590;--ac:#171D24;--ac2:#fff;--gold:#7896A8;--bd:#e1e7f5;--ok:#16a34a;--pt:#f59e0b;--no:#e11d48;--pu:#7c6ff0;--sh:0 18px 40px -22px rgba(11,40,96,.35);--ease:cubic-bezier(.2,.9,.3,1)}
+[data-t=dark]{--bg:#070d1f;--cd:#0e1730;--tx:#eaf0ff;--mu:#93a0c8;--ac:#7896A8;--ac2:#0b1a40;--bd:#1d2a4e;--sh:0 18px 40px -22px #000}
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}html{scroll-behavior:smooth;scroll-padding-top:76px}
 body{font:16px/1.55 'Plus Jakarta Sans',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);transition:background .4s,color .4s;overflow-x:hidden}
 body.lock{overflow:hidden}
@@ -511,7 +456,7 @@ a{color:inherit}.ic{width:1.15em;height:1.15em;flex:none}
 .btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--ac);color:var(--ac2);border:0;border-radius:14px;padding:13px 20px;font-weight:700;cursor:pointer;text-decoration:none;transition:transform .2s var(--ease),box-shadow .25s,opacity .2s;box-shadow:0 10px 22px -12px var(--ac)}
 .btn:hover{transform:translateY(-2px);box-shadow:0 16px 28px -14px var(--ac)}.btn:active{transform:scale(.97)}
 .btn.g{background:transparent;color:var(--tx);border:1.5px solid var(--bd);box-shadow:none}.btn.g:hover{border-color:var(--ac);color:var(--ac)}
-.btn.gold{background:linear-gradient(135deg,#ffc94d,#fbb117);color:#0b2860;box-shadow:0 12px 26px -10px #fbb117aa}
+.btn.gold{background:linear-gradient(135deg,#ffc94d,#7896A8);color:#171D24;box-shadow:0 12px 26px -10px #7896A8aa}
 .btn.wa{background:#16a34a;color:#fff;box-shadow:0 10px 22px -12px #16a34a}
 .btn.sm{padding:8px 13px;font-size:.85rem;border-radius:11px}.btn.blk{width:100%}
 .btn:disabled{opacity:.6;pointer-events:none}
@@ -529,10 +474,13 @@ h1,h2,h3{line-height:1.15;letter-spacing:-.02em}.mu{color:var(--mu)}
 .rv{opacity:1}.js .rv{opacity:0;transform:translateY(26px);transition:opacity .8s var(--ease),transform .8s var(--ease);transition-delay:var(--rd,0s)}.js .rv.in{opacity:1;transform:none}
 .err{color:var(--no);font-size:.88rem;min-height:1.3em;margin-top:10px;font-weight:500}
 #toasts{position:fixed;left:0;right:0;bottom:22px;display:flex;flex-direction:column;align-items:center;gap:8px;z-index:200;pointer-events:none;padding:0 14px}
-.toast{background:#0b2860;color:#fff;padding:12px 18px;border-radius:14px;font-weight:600;font-size:.92rem;box-shadow:0 16px 36px -12px #0008;animation:tin .45s var(--ease) both;display:flex;gap:8px;align-items:center}
+.toast{background:#171D24;color:#fff;padding:12px 18px;border-radius:14px;font-weight:600;font-size:.92rem;box-shadow:0 16px 36px -12px #0008;animation:tin .45s var(--ease) both;display:flex;gap:8px;align-items:center}
 .toast.bad{background:#be123c}.toast.out{animation:tout .35s forwards}
 @keyframes tin{from{opacity:0;transform:translateY(20px) scale(.92)}}@keyframes tout{to{opacity:0;transform:translateY(10px)}}
-@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}`;
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+:root,:root[data-t]{--bg:#090B0E;--cd:#101419;--tx:#F1F3F5;--mu:#A8B1BC;--ac:#7896A8;--ac2:#090B0E;--gold:#7896A8;--bd:#202832;--ok:#5F9B7A;--pt:#C39A5B;--no:#c4707a;--pu:#C39A5B;--sh:0 14px 30px -22px #000;color-scheme:dark}
+.pane.on{animation:fadein .25s ease}@keyframes fadein{from{opacity:0;transform:translateY(6px)}}
+.hall{background:#101419;border-style:solid;padding-left:8px;padding-right:8px}.stx{grid-template-columns:repeat(3,1fr)!important}`;
 
 // Receipt ki photo (canvas) – admin aur verify page dono isi ko use karte hain.
 const DRAW = String.raw`function drawReceipt(d, logo, owner, url) {
@@ -632,7 +580,8 @@ ${HEAD}
 
 <script>document.documentElement.classList.add('js');try{document.documentElement.dataset.t=localStorage.t||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
 <script>try{if(sessionStorage.seen)document.documentElement.classList.add('ns');sessionStorage.seen=1}catch(e){}</script>
-<noscript><style>#sp{display:none!important}</style></noscript>
+<noscript><style>#sp{display:none!important}:root,:root[data-t]{--bg:#090B0E;--cd:#101419;--tx:#F1F3F5;--mu:#A8B1BC;--ac:#7896A8;--ac2:#090B0E;--gold:#7896A8;--bd:#202832;--ok:#5F9B7A;--pt:#C39A5B;--no:#c4707a;--pu:#C39A5B;--sh:0 14px 30px -22px #000}.btn.gold{background:#7896A8;color:#090B0E;box-shadow:none}.stx{grid-template-columns:repeat(3,1fr)}#tt,.tt,[data-th],#th{display:none!important}
+</style></noscript>
 <style>${CSS}
 /* splash */
 #sp{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:radial-gradient(circle at 50% 38%,#16398a 0,#0b2860 45%,#050f2b 100%);transition:opacity .7s ease,visibility .7s,transform .9s cubic-bezier(.7,0,.2,1)}
@@ -692,9 +641,8 @@ nav .btn{padding:10px 14px;font-size:.85rem;white-space:nowrap}@media(max-width:
 .ps table{width:100%;border-collapse:collapse;font-size:.9rem}.ps th{text-align:right;font-size:.75rem;color:var(--mu);font-weight:700;padding:4px 6px}.ps th:first-child{text-align:left}
 .ps td{padding:8px 6px;border-top:1px solid var(--bd);text-align:right;font-weight:800;font-variant-numeric:tabular-nums}.ps td:first-child{text-align:left;font-weight:600}.ps td small{display:block;font-weight:500;font-size:.72rem;color:var(--mu)}
 .ps .pf{color:var(--ok)}.ps .pb{color:var(--no)}.ps p{font-size:.75rem;margin-top:8px}
-/* photo frame + absent notice */
+/* photo frame */
 .pc li.rfx{background:#0b2860;color:#ffd36a;font-weight:700;border:1px solid #ffd36a88;border-radius:10px;padding:7px 10px}.pc li.rfx:before{color:#ffd36a}
-.abl{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:10px}.abl li{background:var(--cd);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;font-size:.95rem;line-height:1.55}.abl li.wn{background:#e11d4814;border-color:#e11d48;color:var(--tx)}.abl li.wn b:first-child{color:#e11d48}
 .rl{display:grid;gap:12px;margin-top:18px}@media(min-width:700px){.rl{grid-template-columns:1fr 1fr}}
 .rl div{display:flex;gap:14px;align-items:flex-start;background:#e11d4812;border:1.5px solid #e11d4866;border-left:6px solid #e11d48;border-radius:16px;padding:14px 16px;font-size:1rem;line-height:1.5}
 .rl i{flex:none;width:34px;height:34px;border-radius:50%;background:#e11d48;color:#fff;font-style:normal;font-weight:800;display:grid;place-items:center}
@@ -733,13 +681,15 @@ section{padding:56px 0 0}
 .lg span{display:flex;align-items:center;gap:8px}.lg s{width:12px;height:12px;border-radius:4px;flex:none}.lg b{margin-left:auto;color:var(--tx)}
 .hall{background:linear-gradient(180deg,color-mix(in srgb,var(--ac) 5%,transparent),transparent);border:1.5px dashed var(--bd);border-radius:26px;padding:18px 12px 14px}
 .hall .tp{text-align:center;font-size:.72rem;font-weight:800;letter-spacing:.14em;color:var(--mu);margin-bottom:6px}
-.row{display:flex;gap:clamp(6px,2vw,12px);justify-content:center;margin:clamp(7px,2vw,12px) 0}.ai{flex:0 0 clamp(8px,4vw,30px)}
-.seat{position:relative;flex:1;max-width:58px;aspect-ratio:1/1.08;border:0;border-radius:15px 15px 9px 9px;font-weight:800;font-size:.95rem;color:#fff;cursor:pointer;transition:transform .25s var(--ease),filter .3s,box-shadow .3s;box-shadow:0 8px 14px -8px var(--c),inset 0 -6px 0 #00000030}
-.seat:after{content:"";position:absolute;left:18%;right:18%;top:7px;height:4px;border-radius:9px;background:#fff5}
-.seat span{position:relative;top:3px}
-.seat:hover{transform:translateY(-5px) scale(1.07);filter:brightness(1.1)}.seat:active{transform:scale(.92)}
-.seat.free{--c:#16a34a;background:linear-gradient(160deg,#34d57a,#16a34a)}.seat.pend{--c:#d97706;background:linear-gradient(160deg,#fcc34a,#e08a06)}
-.seat.part{--c:#6d5fe8;background:linear-gradient(160deg,#9a8ff8,#6d5fe8)}.seat.busy{--c:#be123c;background:linear-gradient(160deg,#f0577a,#be123c);opacity:.88}
+.row{display:flex;gap:clamp(4px,1.4vw,10px);justify-content:center;margin:clamp(7px,2vw,12px) 0}.ai{flex:0 0 clamp(8px,4vw,30px)}
+.seat{position:relative;flex:1;max-width:76px;min-width:0;display:flex;flex-direction:column;align-items:center;padding:4px 2px 5px;border:1px solid #2b3541;border-radius:8px;background:#202832;color:#F1F3F5;font:inherit;cursor:pointer;transition:transform .2s var(--ease),border-color .2s,background .2s}
+.seat i{width:100%;aspect-ratio:11/14;background:url(/chair-free.webp) center/contain no-repeat}
+.seat span{font-weight:800;font-size:.85rem;line-height:1.2}.seat:after{content:"Khali";font-size:.6rem;color:#8fc7a8}
+.seat.pend i{background-image:url(/chair-pend.webp)}.seat.pend:after{content:"Pending";color:#d9b375}
+.seat.busy i{background-image:url(/chair-busy.webp)}.seat.busy:after{content:"Bhari";color:#A8B1BC}
+.seat.part{border-color:#C39A5B}.seat.part:after{content:"Aadha";color:#d9b375}
+.seat.sel{background:#263746;border-color:#7896A8}.seat.sel i{background-image:url(/chair-sel.webp)}.seat.sel:after{content:"Chuni";color:#b5cedd}
+.seat:hover{transform:translateY(-3px);border-color:#7896A8}.seat:active{transform:scale(.96)}
 .wv .seat{animation:pop .55s cubic-bezier(.3,1.6,.5,1) both;animation-delay:var(--d)}
 @keyframes pop{from{opacity:0;transform:scale(.3) translateY(14px)}}
 .door{width:90px;margin:12px auto 0;text-align:center;font-size:.7rem;font-weight:800;letter-spacing:.12em;color:var(--mu);border-top:3px solid var(--bd);padding-top:6px}
@@ -760,8 +710,8 @@ section{padding:56px 0 0}
 .sp1 h3{font-size:1.1rem;margin-bottom:4px}.sp1:hover{transform:translateY(-5px)}
 .fg{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:26px}.fg>.ft:last-child{grid-column:1/-1}@media(min-width:760px){.fg{grid-template-columns:repeat(4,1fr)}}
 .ft{padding:18px 14px;text-align:center;border-radius:22px}.ft .ic{width:30px;height:30px;color:var(--ac);margin-bottom:8px}.ft b{display:block;font-size:.95rem}.ft span{font-size:.8rem;color:var(--mu)}.ft:hover{transform:translateY(-5px)}
-/* quick actions + absent */
-.qa{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}.qa .cd{padding:14px 6px;text-align:center;text-decoration:none;cursor:pointer;font:inherit;color:var(--tx);display:flex;flex-direction:column;align-items:center;gap:6px;border-radius:20px}
+/* quick actions */
+.qa{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:14px}.qa .cd{padding:14px 6px;text-align:center;text-decoration:none;cursor:pointer;font:inherit;color:var(--tx);display:flex;flex-direction:column;align-items:center;gap:6px;border-radius:20px}
 .qa .cd b{font-size:.82rem}.qa .ic{width:24px;height:24px;color:var(--ac)}.qa .cd:hover{transform:translateY(-4px)}
 .of{margin-top:14px;padding:9px 12px;border-radius:12px;background:#fbb11722;border:1px dashed #fbb117;font-weight:700;font-size:.84rem}
 .pc.gl .of{background:#0b286014;border-color:#0b2860;font-size:.9rem}.pc.hi .of{background:#ffffff14;border-color:#ffd36a99;color:#ffe2a0}
@@ -823,9 +773,8 @@ input,select,textarea{font-size:16px}
 
 <main class="w" id="main">
 <div class="st rv"><div><b>34</b><span>Total seats</span></div><div><b>₹400</b><span>6 ghante se</span></div><div><b>24×7</b><span>24 ghante option</span></div></div>
-<a class="anote" href="#absent"><b>📢 Absent lagana hai?</b><span>12 aur 24 ghante wale students yahan dabakar absent bataiye. Absent par refund bhi milta hai (fees 5 tarikh tak jama karein, 2 mahine me 1 baar).</span><i>Absent lagayein →</i></a>
 <section id="photo" hidden><div class="pfr" oncontextmenu="return false"><div class="pin"><div id="lpic"></div><div class="shd"></div><button class="pa pp" id="pp" aria-label="Pichhli photo">‹</button><button class="pa pn" id="pn" aria-label="Agli photo">›</button></div><div class="pdots" id="pdots"></div><div class="pcap">Belsand Best Library</div></div></section>
-<div class="qa"><a class="cd rv" href="#absent">${I.clock}<b>Absent batayein</b></a><a class="cd rv" style="--rd:.08s" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
+<div class="qa"><a class="cd rv" href="${MAP}" target="_blank" rel="noopener">${I.pin}<b>Location</b></a><button class="cd rv cmb" style="--rd:.16s">${I.alert}<b>Complaint</b></button></div>
 
 <section id="seats"><span class="ey rv">Live seat map</span><h2 class="sh2 rv">Apni seat chuniye</h2><p class="sd rv">Pehle time chuniye, phir hari (free) seat par tap kijiye. Library hall me total 34 seats hain (seat 1 se 34).</p>
 <div class="sg"><div class="cd rv"><div class="mu" style="font-weight:600;font-size:.9rem">Time slot</div>
@@ -838,19 +787,9 @@ input,select,textarea{font-size:16px}
 <section id="fees"><span class="ey rv">Fees</span><h2 class="sh2 rv">Simple aur seedhi fees</h2><p class="sd rv">Fees advance me aur 1 mahine ke liye hoti hai. Koi hidden charge nahi.</p>
 <div class="ofb">${I.sparkle}<span>New Join Offer: naye students ko pehle mahine 24 ghante sirf ₹${OFFER[7]}</span></div>
 <div class="pg"><div class="cd pc rv"><h3>6 ghante</h3><p class="mu">Subah ya dopahar – jo suit kare</p><div class="pr">₹${PRICE[1]} <small>/ mahina</small></div><ul><li>6 AM–12 PM ya 12 PM–6 PM</li><li>WiFi aur shaant mahaul</li><li>Mobile charging point</li></ul><button class="btn g blk" data-plan="0">6 ghante chunein</button></div>
-<div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹${PRICE[3]} <small>/ mahina</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Absent batane ki suvidha</li><li class="rfx">Absent par refund: 1 se 5 din ka paisa agli fees me se kat jata hai. Shart: fees mahine ke pehle 5 din me jama karein</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><button class="btn gold blk" data-plan="2">12 ghante chunein</button></div>
-<div class="cd pc gl rv" style="--rd:.2s"><span class="tag2">Best value</span><h3>24 ghante</h3><p class="mu">Din-raat, poora samay aapka</p><div class="pr">₹${PRICE[7]} <small>/ mahina</small></div><ul><li>Poore din-raat seat ka use</li><li>Sabse kam rate (≈ ₹33 / ghanta)</li><li>Absent batane ki suvidha</li><li class="rfx">Absent par refund: 1 se 7 din ka paisa agli fees me se kat jata hai. Shart: fees mahine ke pehle 5 din me jama karein</li><li>Padhai ya seat ki dikkat me owner ka support</li><li>Zarurat par kabhi bhi seat swap ho sakta hai</li><li>Din-raat kabhi bhi aana-jana</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><div class="of">NEW JOIN OFFER: pehla mahina sirf ₹${OFFER[7]}</div><button class="btn blk navy" data-plan="3">24 ghante chunein</button></div></div></section>
+<div class="cd pc hi rv" style="--rd:.1s"><h3>12 ghante</h3><p class="mu">Subah 6 se shaam 6 tak</p><div class="pr">₹${PRICE[3]} <small>/ mahina</small></div><ul><li>Dono slot ek saath</li><li>Poore din ki padhai</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><button class="btn gold blk" data-plan="2">12 ghante chunein</button></div>
+<div class="cd pc gl rv" style="--rd:.2s"><span class="tag2">Best value</span><h3>24 ghante</h3><p class="mu">Din-raat, poora samay aapka</p><div class="pr">₹${PRICE[7]} <small>/ mahina</small></div><ul><li>Poore din-raat seat ka use</li><li>Sabse kam rate (≈ ₹33 / ghanta)</li><li>Padhai ya seat ki dikkat me owner ka support</li><li>Zarurat par kabhi bhi seat swap ho sakta hai</li><li>Din-raat kabhi bhi aana-jana</li><li>Peene ka saaf paani</li><li>Lunch space</li></ul><div class="of">NEW JOIN OFFER: pehla mahina sirf ₹${OFFER[7]}</div><button class="btn blk navy" data-plan="3">24 ghante chunein</button></div></div></section>
 
-<section id="absent"><span class="ey rv">Absent</span><h2 class="sh2 rv">Aaj nahi aa rahe? Bata dijiye</h2><p class="sd rv">Library nahi aa sakte? Yahin se bata dijiye. Ye suvidha sirf <b>12 ghante</b> aur <b>24 ghante</b> wale students ke liye hai.</p>
-<ul class="abl rv"><li><b>Kaise bataye?</b> Neeche apna naam aur seat number likhiye, phir "Absent mark karein" dabaiye. Owner ko turant message mil jayega.</li>
-<li><b>Kitne din ka paisa?</b> 12 ghante wale ko <b>1 se 5 din</b> aur 24 ghante wale ko <b>1 se 7 din</b> ke absent ka paisa milta hai. Isse zyada din absent hone par refund nahi milta.</li>
-<li><b>Paisa kaise milega?</b> Paisa haath me nahi milta. Agli mahine ki fees me se utna kam ho jata hai. Jaise: 12 ghante wale ne 3 din absent kiya, to agli fees me 3 din ka paisa kam lagega.</li>
-<li><b>Kitni baar?</b> Ye refund <b>2 mahine me sirf 1 baar</b> milta hai.</li>
-<li class="wn"><b>Zaroori baat:</b> agli fees mahina poora hone ke <b>5 din ke andar</b> jama karni hai. Jaise mahina 1 tarikh ko lagta hai to <b>5 tarikh tak</b> fees de dijiye. Der karne par refund khatam ho jata hai.</li>
-<li><b>Record:</b> aapka absent 1 mahine tak likha rehta hai.</li></ul>
-<div class="cd ab rv"><div class="gr2"><div><label for="an">Aapka naam</label><input id="an" placeholder="Booking wala naam" autocomplete="name" maxlength="60"></div><div><label for="as">Seat number</label><input id="as" placeholder="Jaise: 12" inputmode="numeric" maxlength="2"></div></div>
-<label for="ad">Kis din absent hain?</label><select id="ad"><option value="0">Aaj</option><option value="1">Kal</option></select><div class="err" id="aer"></div><button class="btn blk" id="abtn" style="margin-top:6px">${I.clock} Absent mark karein</button></div>
-<div class="cd rfp rv"><h3>• Absent money refund kaise milega</h3><p class="rft">Absent money refund process</p><p>Refund tabhi milega jab aap <b>apni fees samay par</b> jama karenge. Jaise: aapka mahina <b>1 tarikh</b> ko lagta hai, to fees <b>5 tarikh tak ya usse pehle</b> de dijiye. Tabhi refund milega.</p><p>Agar mahina lagne ke <b>5 din baad</b> fees denge, to aapka refund <b>expire ho jayega</b> aur nahi milega.</p></div></section>
 <section id="rules"><span class="ey rv" style="color:#e11d48">Niyam</span><h2 class="sh2 rv">Rules aur Regulations</h2><p class="sd rv">Library me sabki padhai achhi ho, isliye ye niyam <b style="color:#e11d48">sabke liye zaroori</b> hain. Kripya inka palan karein.</p>
 <div class="rl rv"><div><i>1</i><span>Andar jane se pehle apna <b>phone silent</b> kar lein.</span></div>
 <div><i>2</i><span>Phone call <b>andar na uthayein</b>. Bahar aakar baat karein.</span></div>
@@ -879,7 +818,7 @@ input,select,textarea{font-size:16px}
 <footer><div class="w"><img src="/logo.png" alt="The Success Path Library" width="260" height="150" loading="lazy"><p>Owner: <b>${OWNER}</b><br>Kothi Chowk, Belsand, Sitamarhi<br><a href="tel:+919031723800">+91 90317 23800</a><br><a href="${MAP}" target="_blank" rel="noopener">📍 Location dekhein</a></p><a class="adm" href="/admin">${I.logout} Admin</a><p style="opacity:.6">© 2026 The Success Path Library. All rights reserved.</p></div></footer>
 
 <a class="fw" href="https://wa.me/${PHONE}" target="_blank" rel="noopener" aria-label="WhatsApp">${I.chat}</a>
-<div class="bn"><a href="#top" class="on">${I.park.replace(/<rect.*$/, '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg>')}<span>Home</span></a><a href="#seats">${I.seat}<span>Seats</span></a><a href="#fees">${I.sparkle}<span>Fees</span></a><a href="#absent">${I.clock}<span>Absent</span></a><button class="cmb">${I.alert}<span>Complaint</span></button></div>
+<div class="bn"><a href="#top" class="on">${I.park.replace(/<rect.*$/, '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg>')}<span>Home</span></a><a href="#seats">${I.seat}<span>Seats</span></a><a href="#fees">${I.sparkle}<span>Fees</span></a><button class="cmb">${I.alert}<span>Complaint</span></button></div>
 <div id="ov"></div><div id="sh" role="dialog" aria-modal="true"></div><div id="toasts"></div>
 <script>
 const SL=${JSON.stringify(SL)},TN=['Subah','Dopahar','12 ghante','24 ghante'],PR=[${PRICE[1]},${PRICE[2]},${PRICE[3]},${PRICE[7]}],OF=[${OFFER[1]},${OFFER[2]},${OFFER[3]},${OFFER[7]}],ROWS=7,COLS=5,AISLE=3,PHONE='${PHONE}';
@@ -917,8 +856,8 @@ function ss(n,i){let r='free';bk.forEach(b=>{if(b.seat==n&&(b.slots>>i&1)){if(b.
 function st(n){if(sel<2)return ss(n,sel);const a=ss(n,0),b=ss(n,1);if(a=='free'&&b=='free')return'free';if(a==b)return a;return'part'}
 function cnt(i){let f=0,t=0;for(let n=1;n<=34;n++){let s;if(i<2)s=ss(n,i);else if(i==2){const a=ss(n,0),b=ss(n,1);s=a=='free'&&b=='free'?'free':'x'}else{const a=ss(n,0),b=ss(n,1);s=a=='free'&&b=='free'?'free':'x'}if(s=='free')f++;t++}return{f,b:t-f}}
 function pst(){const rows=[['6 ghante','Subah 6 AM–12 PM',0],['6 ghante','Dopahar 12 PM–6 PM',1],['12 ghante','6 AM–6 PM',2],['24 ghante','Din-raat',3]];$('#pst').innerHTML=rows.map(r=>{const c=cnt(r[2]);return'<tr><td><b>'+r[0]+'</b><small>'+r[1]+'</small></td><td class=pf>'+c.f+'</td><td class=pb>'+c.b+'</td></tr>'}).join('')}
-function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for(let c=0;c<COLS;c++){n++;if(n>34)break;if(c==AISLE)h+='<i class="ai"></i>';h+='<button class="seat free" style="--d:'+((r+c)*55)+'ms" data-n="'+n+'" aria-label="Seat '+n+'"><span>'+n+'</span></button>'}h+='</div>'}$('#map').innerHTML=h}
-function draw(){const c={free:0,pend:0,busy:0,part:0};$$('#map .seat').forEach(el=>{const s=st(+el.dataset.n);el.className='seat '+s;c[s]++});
+let SN=0;function build(){let h='',n=0;for(let r=0;r<ROWS;r++){h+='<div class="row">';for(let c=0;c<COLS;c++){n++;if(n>34)break;if(c==AISLE)h+='<i class="ai"></i>';h+='<button class="seat free" style="--d:'+((r+c)*55)+'ms" data-n="'+n+'" aria-label="Seat '+n+'"><i></i><span>'+n+'</span></button>'}h+='</div>'}$('#map').innerHTML=h}
+function draw(){const c={free:0,pend:0,busy:0,part:0};$$('#map .seat').forEach(el=>{const s=st(+el.dataset.n);const n=+el.dataset.n;el.className='seat '+s+(n==SN?' sel':'');el.setAttribute('aria-label','Seat '+n+', '+{free:'khali',pend:'pending',busy:'occupied',part:'aadha booked'}[s]);c[s]++});
 cu($('#cnt'),c.free);cu($('#cnt2'),c.free);$('#nf').textContent=c.free;$('#np').textContent=c.pend;$('#nb').textContent=c.busy;$('#nh').textContent=c.part;$('#hl').textContent='free seats · '+TN[sel]+' slot';pst()}
 function wave(){const m=$('#map');m.classList.remove('wv');void m.offsetWidth;m.classList.add('wv')}
 function ps(i){sel=i;$$('#seg button').forEach((b,j)=>b.classList.toggle('on',j==i));$('#seg i').style.transform='translateX('+(i*100)+'%)';$('#seg').dataset.k=i;draw();wave()}
@@ -931,7 +870,7 @@ function fill(){const m=me();['nm','pn','adr','an','as'].forEach(k=>{const el=$(
 /* sheet */
 let lastF=null;
 function op(h){lastF=document.activeElement;$('#sh').innerHTML=h;$('#ov').classList.add('on');$('#sh').classList.add('on');document.body.classList.add('lock');$('#sh').scrollTop=0;$('#sh').insertAdjacentHTML('afterbegin','<button class=x data-cl aria-label="Band karein">×</button>');fill();setTimeout(()=>{const i=$('#sh input');if(i&&innerWidth>620)i.focus()},350)}
-function cl(){$('#ov').classList.remove('on');$('#sh').classList.remove('on');document.body.classList.remove('lock');if(lastF&&lastF.focus)lastF.focus()}
+function cl(){SN=0;$$('#map .seat.sel').forEach(e=>e.classList.remove('sel'));$('#ov').classList.remove('on');$('#sh').classList.remove('on');document.body.classList.remove('lock');if(lastF&&lastF.focus)lastF.focus()}
 $('#ov').onclick=cl;addEventListener('keydown',e=>{if(e.key=='Escape')cl()});
 document.addEventListener('click',e=>{const pl=e.target.closest('[data-plan]');if(pl){ps(+pl.dataset.plan);$('#seats').scrollIntoView()}if(e.target.closest('[data-cl]'))cl();if(e.target.closest('.cmb'))cm();const s=e.target.closest('.seat');if(s)pk(+s.dataset.n)});
 function bad(id){const el=$(id);el.classList.add('bad');el.focus();setTimeout(()=>el.classList.remove('bad'),500)}
@@ -940,7 +879,7 @@ const OKSVG='<div class="ok"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r=
 function pk(n){const s=st(n);
 if(s!='free'){const nm={free:'Free',pend:'Pending – owner approval baaki',busy:'Occupied',part:'Aadha booked'};const ls=SL.map((x,i)=>'<div class=it2><span>'+x+'</span><b class="'+ss(n,i)+'c">'+nm[ss(n,i)]+'</b></div>').join('');
 return op('<h2>Seat '+n+'</h2><p class=mu style="margin:6px 0 12px">'+(s=='pend'?'Is time ke liye request pending hai. Owner approve karenge tab hi ye occupied hogi.':s=='busy'?'Ye seat is time ke liye occupied hai. Koi aur seat dekhiye.':'Is seat ke kuch time booked ya pending hain. Ek time chuniye ya koi aur seat dekhiye.')+'</p>'+ls+'<button class="btn blk" style="margin-top:16px" data-cl>Theek hai</button>')}
-op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span'+(sel==3?' class=g':'')+'>🕒 '+tlabel()+'</span><span'+(sel==3?' class=g':'')+'>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><label for=adr>Address</label><input id=adr placeholder="Gaon / mohalla, post, district" autocomplete=street-address maxlength=150>'+(OF[sel]!=PR[sel]?'<div class=sheetof>New join offer: naye students ko pehla mahina sirf ₹'+OF[sel]+' (uske baad ₹'+PR[sel]+'/mahina). Fees advance me, 1 mahine ke liye.</div>':'<p class=mu style="font-size:.82rem;margin-top:12px">Fees advance me, 1 mahine ke liye.</p>')+'<div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
+SN=n;$$('#map .seat').forEach(e=>e.classList.toggle('sel',+e.dataset.n==n));op('<h2>Seat '+n+' reserve karein</h2><div class=chips><span'+(sel==3?' class=g':'')+'>🕒 '+tlabel()+'</span><span'+(sel==3?' class=g':'')+'>₹'+PR[sel]+'</span></div><label for=nm>Aapka naam</label><input id=nm placeholder="Jaise: Rahul Kumar" autocomplete=name maxlength=60><label for=pn>Mobile number</label><input id=pn placeholder="10 digit number" inputmode=tel autocomplete=tel maxlength=14><label for=adr>Address</label><input id=adr placeholder="Gaon / mohalla, post, district" autocomplete=street-address maxlength=150>'+(OF[sel]!=PR[sel]?'<div class=sheetof>New join offer: naye students ko pehla mahina sirf ₹'+OF[sel]+' (uske baad ₹'+PR[sel]+'/mahina). Fees advance me, 1 mahine ke liye.</div>':'<p class=mu style="font-size:.82rem;margin-top:12px">Fees advance me, 1 mahine ke liye.</p>')+'<div class=err id=er></div><button class="btn blk" id=sb data-n="'+n+'" style="margin-top:6px">Request bhejein '+${JSON.stringify(I.arrow)}+'</button><p class=mu style="font-size:.8rem;margin-top:12px;text-align:center">Pehle request jaati hai, owner confirm karte hi seat pakki.</p>')}
 async function post(u,d){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(d)});let j={};try{j=await r.json()}catch(e){}return[r.ok,j]}
 function busy(b,on){b.disabled=on;b.classList.toggle('ld',on)}
 document.addEventListener('click',async e=>{const b=e.target.closest('#sb');if(!b)return;const f=b.dataset.f;f=='c'?await cs(b):await bs(b)});
@@ -962,23 +901,13 @@ $('#er').textContent='';busy(b,1);
 try{const[ok,j]=await post('/api/complaint',{name:nm,phone:p,category:$('#ct').value,message:$('#ms').value});
 if(!ok){$('#er').textContent=j.error||'Kuch gadbad hui';busy(b,0);return}
 keep({nm,pn:p});op(OKSVG+'<h2 style="text-align:center">Complaint bhej di gayi</h2><p class=mu style="margin:8px 0 18px;text-align:center">Owner jald dekhenge. Shukriya!</p><button class="btn blk" data-cl>Theek hai</button>')}catch(x){$('#er').textContent='Internet check kijiye aur dobara koshish kijiye';busy(b,0)}}
-/* absent */
-$('#abtn').onclick=async function(){const b=this,nm=$('#an').value.trim(),sn=$('#as').value.trim();
-if(nm.length<2){$('#aer').textContent='Apna naam likhiye';return bad('#an')}
-if(!(+sn>=1&&+sn<=34)){$('#aer').textContent='Seat number 1 se 34 ke beech likhiye';return bad('#as')}
-$('#aer').textContent='';busy(b,1);
-try{const[ok,j]=await post('/api/absent',{name:nm,seat:+sn,day:+$('#ad').value});busy(b,0);
-if(!ok){$('#aer').textContent=j.error||'Kuch gadbad hui, dobara koshish kijiye';return}
-keep({nm,as:sn});
-op(OKSVG+'<h2 style="text-align:center">Absent mark ho gaya</h2><p class=mu style="margin:8px 0 18px;text-align:center">Seat '+j.seat+' · '+j.date+'. Owner ko message chala gaya.</p><button class="btn blk" data-cl>Theek hai</button>')}
-catch(x){busy(b,0);$('#aer').textContent='Internet check kijiye aur dobara koshish kijiye'}};
 /* splash + init */
 const t0=Date.now();let gone=0;
 function hideSp(){if(gone)return;gone=1;const s=$('#sp');s.classList.add('out');setTimeout(()=>s.remove(),1000)}
 build();ps(0);
 load().then(()=>setTimeout(hideSp,Math.max(0,900-(Date.now()-t0))));setTimeout(hideSp,2500);
 fill();
-const lk=$$('.bn a'),so=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)lk.forEach(a=>a.classList.toggle('on',a.hash=='#'+e.target.id))}),{rootMargin:'-40% 0px -55% 0px'});['top','seats','fees','absent'].forEach(i=>so.observe($('#'+i)));
+const lk=$$('.bn a'),so=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)lk.forEach(a=>a.classList.toggle('on',a.hash=='#'+e.target.id))}),{rootMargin:'-40% 0px -55% 0px'});['top','seats','fees'].forEach(i=>so.observe($('#'+i)));
 setInterval(()=>{if(!document.hidden)load()},30000);
 </script></body></html>`;
 
@@ -1004,12 +933,12 @@ body{background:var(--bg)}.w{max-width:880px}
 .tabs em{font-style:normal;background:var(--bg);color:var(--tx);border-radius:99px;font-size:.74rem;padding:1px 8px;min-width:22px;text-align:center}.tabs button.on em{background:#ffffff30;color:inherit}.tabs em.hot{background:var(--no);color:#fff}
 .pane{display:none}.pane.on{display:block;animation:up .45s var(--ease) both}
 .it{display:flex;gap:12px;align-items:center;padding:14px 0;border-top:1px solid var(--bd);animation:up .5s var(--ease) both;animation-delay:var(--d,0s)}.it:first-child,.sh+.fr>.it{border-top:0}.it>div{flex:1;min-width:0}.it>.sb{flex:none}
-.sb{width:46px;height:46px;border-radius:14px;flex:none;background:linear-gradient(135deg,#ffc94d,#fbb117);color:#0b2860;display:grid;place-items:center;font-weight:800;font-size:1.05rem}
+.sb{width:46px;height:46px;border-radius:14px;flex:none;background:linear-gradient(135deg,#ffc94d,#7896A8);color:#171D24;display:grid;place-items:center;font-weight:800;font-size:1.05rem}
 .sb.c,.sb.ok{background:linear-gradient(135deg,#34d57a,#16a34a);color:#fff}.sb.w2,.sb.due{background:linear-gradient(135deg,#f0577a,#be123c);color:#fff}.sb.nr{background:linear-gradient(135deg,#a3aed0,#6b779d);color:#fff}
 .it .m{font-size:.84rem;color:var(--mu)}.it .m a{color:var(--ac);font-weight:600;text-decoration:none}
 .fs{font-weight:700}.fs.due{color:var(--no)}.fs.soon{color:#d97706}.fs.ok{color:var(--ok)}.fs.nr{color:var(--mu)}
 .tag{font-size:.7rem;font-weight:800;padding:2px 9px;border-radius:99px;background:var(--pt);color:#000;margin-left:6px;vertical-align:middle}
-.tag.gd{background:linear-gradient(135deg,#ffd36a,#fbb117);color:#0b2860}.tag.nv{background:#2c4fa8;color:#fff}.tag.nw{background:#16a34a;color:#fff}
+.tag.gd{background:linear-gradient(135deg,#b5cedd,#7896A8);color:#171D24}.tag.nv{background:#2c4fa8;color:#fff}.tag.nw{background:#16a34a;color:#fff}
 .ac .btn{white-space:nowrap}.ac{display:flex;gap:6px;flex-direction:column}@media(min-width:520px){.ac{flex-direction:row;flex-wrap:wrap;justify-content:flex-end;max-width:260px}}
 .em{text-align:center;padding:34px 10px;color:var(--mu)}.em b{display:block;font-size:2rem}
 .gr{display:grid;gap:0}@media(min-width:520px){.gr{grid-template-columns:1fr 1fr;gap:0 12px}}
@@ -1034,12 +963,13 @@ body{background:var(--bg)}.w{max-width:880px}
 .smap{display:grid;grid-template-columns:repeat(auto-fill,minmax(60px,1fr));gap:8px;margin-top:10px}
 .smap button{border:1.5px solid var(--bd);background:var(--bg);color:var(--tx);border-radius:14px;padding:9px 2px 7px;font-weight:800;font-size:1rem;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;font-family:inherit}
 .smap small{font-size:.62rem;font-weight:700;opacity:.85;line-height:1.1}
-.smap .p{background:#fbb11726;border-color:#fbb117}.smap .b{background:#16a34a26;border-color:#16a34a}.smap .d{background:#e11d4826;border-color:#e11d48}.smap .q{border-style:dashed;border-color:#f59e0b}
+.smap .p{background:#7896A826;border-color:#7896A8}.smap .b{background:#16a34a26;border-color:#16a34a}.smap .d{background:#e11d4826;border-color:#e11d48}.smap .q{border-style:dashed;border-color:#f59e0b}
 .lgd{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:.76rem;font-weight:700;color:var(--mu);margin-top:12px}.lgd i{display:inline-block;width:11px;height:11px;border-radius:4px;margin-right:5px;vertical-align:-1px;border:1.5px solid}
 .tabs{position:sticky;top:66px;z-index:15;background:var(--bg);padding:8px 0;margin-top:12px}.tabs button{min-height:42px}
 #q{margin:0 0 10px;background:var(--cd);font-size:16px}
 .btn.sm{min-height:40px}.it .m a{display:inline-block;padding:4px 0}
 @media(max-width:519px){.it{flex-wrap:wrap}.it>.ac{flex-basis:100%;flex-direction:row;flex-wrap:wrap;padding-left:58px}.ac .btn{flex:1 1 auto;min-width:0;padding-left:12px;padding-right:12px}}
+:root,:root[data-t]{--bg:#090B0E;--cd:#101419;--tx:#F1F3F5;--mu:#A8B1BC;--ac:#7896A8;--ac2:#090B0E;--gold:#7896A8;--bd:#202832;--ok:#5F9B7A;--pt:#C39A5B;--no:#c4707a;--pu:#C39A5B;--sh:0 14px 30px -22px #000}.btn.gold{background:#7896A8;color:#090B0E;box-shadow:none}.stx{grid-template-columns:repeat(3,1fr)}#tt,.tt,[data-th],#th{display:none!important}
 </style></head><body>
 <div id="boot" class="em" style="padding-top:30vh">Khul raha hai…</div>
 <div id="lg" class="w" hidden><div class="lgc"><img src="/logo.png" alt="The Success Path Library" width="260" height="150"><div class="cd" style="text-align:left"><h2 style="font-size:1.3rem">Admin login</h2><p class="mu" style="font-size:.9rem">Ek baar login kijiye, ye phone yaad rakhega.</p><label for="tk">Token</label><input id="tk" type="password" placeholder="Admin token" autocomplete="current-password"><div class="err" id="er"></div><button class="btn blk" id="go" style="margin-top:6px">Login</button></div></div></div>
@@ -1047,10 +977,10 @@ body{background:var(--bg)}.w{max-width:880px}
 <div class="top"><div class="w"><img src="/logo-mark.png" alt=""><div><b>Admin</b><small>Success Path Library</small></div><div class="sp"></div><button class="ib" id="th" aria-label="Theme">${I.moon}</button><button class="ib" id="lo" aria-label="Logout">${I.logout}</button></div></div>
 <div class="w">
 <div class="gt"><b id="gt1"></b><span id="gt2"></span></div>
-<div class="stx"><div data-go="pd"><b id="c1">0</b><span>Pending</span></div><div data-go="fe" style="animation-delay:.06s"><b id="c2">0</b><span>Fees due</span></div><div data-go="cp" style="animation-delay:.12s"><b id="c3">0</b><span>Complaint</span></div><div data-go="rfd" style="animation-delay:.18s"><b id="c4">0</b><span>Refund</span></div></div>
-<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Confirmed <em id="b5">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="ab">Absent <em id="b4">0</em></button><button data-p="rfd">Refund <em id="b7">0</em></button><button data-p="bl">Blocked <em id="b6">0</em></button><button data-p="sx">Seats <em id="b8">0</em></button><button data-p="nb">+ Naya booking</button></div>
+<div class="stx"><div data-go="pd"><b id="c1">0</b><span>Pending</span></div><div data-go="fe" style="animation-delay:.06s"><b id="c2">0</b><span>Fees due</span></div><div data-go="cp" style="animation-delay:.12s"><b id="c3">0</b><span>Complaint</span></div></div>
+<div class="tabs" id="tabs"><button class="on" data-p="pd">Pending <em id="b1">0</em></button><button data-p="fe">Fees <em id="b2">0</em></button><button data-p="cf">Confirmed <em id="b5">0</em></button><button data-p="cp">Complaints <em id="b3">0</em></button><button data-p="bl">Blocked <em id="b6">0</em></button><button data-p="sx">Seats <em id="b8">0</em></button><button data-p="nb">+ Naya booking</button></div>
 <input id="q" type="search" placeholder="Naam, seat ya number se dhoondein" aria-label="Search">
-<div class="cd pane on" id="pd"></div><div class="cd pane" id="fe"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="ab"></div><div class="cd pane" id="rfd"></div><div class="cd pane" id="bl"></div><div class="cd pane" id="sx"></div>
+<div class="cd pane on" id="pd"></div><div class="cd pane" id="fe"></div><div class="cd pane" id="cf"></div><div class="cd pane" id="cp"></div><div class="cd pane" id="bl"></div><div class="cd pane" id="sx"></div>
 <div class="cd pane" id="nb"><h2>Seat reserve karein</h2><p class="mu" style="font-size:.9rem">Walk-in ke liye – seat seedha confirmed hogi. Total 34 seats (1 se 34).</p>
 <div class="gr"><div><label for="s">Seat number (1-34)</label><input id="s" placeholder="Jaise: 7" inputmode="numeric"></div><div><label for="t">Time</label><select id="t"></select></div><div><label for="n">Naam</label><input id="n" placeholder="Customer ka naam"></div><div><label for="p">Mobile number</label><input id="p" placeholder="10 digit number" inputmode="tel"></div></div>
 <label for="ad">Address (optional)</label><input id="ad" placeholder="Gaon / mohalla, post, district">
@@ -1073,7 +1003,7 @@ const lb=m=>m==7?'24 ghante (din-raat)':m==3?'12 ghante (6 AM – 6 PM)':SL.filt
 const ago=t=>{const m=Math.max(0,Math.round((Date.now()/1000-t)/60));return m<1?'abhi':m<60?m+' min pehle':m<1440?Math.round(m/60)+' ghante pehle':Math.round(m/1440)+' din pehle'};
 const addD=(i,n)=>new Date(Date.parse(i)+n*864e5).toISOString().slice(0,10),dmy=i=>i.slice(8,10)+'/'+i.slice(5,7),diff=(a,b)=>Math.round((Date.parse(a)-Date.parse(b))/864e5),rs=n=>'₹'+Number(n||0).toLocaleString('en-IN');
 const ptag=x=>(x.slots==7?'<span class="tag gd">24h</span>':x.slots==3?'<span class="tag nv">12h</span>':'')+(x.offer&&OF[x.slots]!=PR[x.slots]?'<span class="tag nw">New join</span>':'');
-let D={bookings:[],payments:[],complaints:[],absences:[],stats:[],today:new Date().toISOString().slice(0,10)},PM='cash',PX=null,OPEN={};
+let D={bookings:[],payments:[],complaints:[],stats:[],today:new Date().toISOString().slice(0,10)},PM='cash',PX=null,OPEN={};
 $('#t').innerHTML=SL.concat(['12 ghante (6 AM – 6 PM)','24 ghante (din-raat)']).map((s,i)=>'<option value='+i+'>'+s+'</option>').join('');
 function hintA(){const m=MASK[+$('#t').value];$('#am').value=PR[m];$('#ah').textContent='Standard '+rs(PR[m])+(OF[m]!=PR[m]?' · New join offer (pehla mahina) '+rs(OF[m]):'')+'. Jo mile wahi likhiye.'}
 $('#t').onchange=hintA;hintA();
@@ -1096,7 +1026,7 @@ if(d<0)return{c:'due',t:(-d)+' din late · '+dmy(x.paid_till)+' ko khatam hui',s
 const wst=x=>x.paid_till&&x.wa_for==x.paid_till?(x.inf_for==x.paid_till?'<div class=m>✅ Owner ko bataya – seat safe hai</div>':'<div class=m>📩 Message gaya '+dmy(x.wa_at)+' · '+dmy(addD(x.wa_at,7))+' tak intezaar, uske baad seat aap khud hatayenge</div>'):'';
 function wa(x,f){const n=x.name,m=f.c=='due'?FM.replace('{n}',n):f.c=='nr'?'Namaste '+n+', Success Path Library ki fees jama karni baaki hai. Kripya fees jama kar dein. Dhanyawad.':'Namaste '+n+', aapki Success Path Library ki fees '+dmy(x.paid_till)+' ko khatam ho rahi hai. Kripya renew kar lein. Dhanyawad.';return'https://wa.me/91'+x.phone+'?text='+encodeURIComponent(m)}
 const hist=id=>{const l=D.payments.filter(p=>p.booking_id==id);return l.map((p,i)=>'<div class=hr><span>'+dmy(p.paid_on)+'</span><b>'+rs(p.amount)+'</b><span>'+(p.mode=='upi'?'UPI':'Cash')+'</span><span>'+E(p.months||'')+' · '+dmy(p.valid_from)+' se '+dmy(p.valid_till)+'</span>'+'<button class="btn g sm" data-rc='+p.id+'>Receipt</button>'+(i==0?'<button class="btn g sm" data-a=undopay data-q="Ye payment undo karein?" data-id='+p.id+'>Undo</button>':'')+'</div>').join('')||'<span class=mu>Abhi tak koi payment nahi</span>'};
-function ren(j){D=j;const b=j.bookings,T=j.today,ab=j.absences||[],pn=b.filter(x=>x.status=='pending'),cf=b.filter(x=>x.status=='confirmed'),op=j.complaints.filter(c=>c.status=='open');
+function ren(j){D=j;const b=j.bookings,T=j.today,pn=b.filter(x=>x.status=='pending'),cf=b.filter(x=>x.status=='confirmed'),op=j.complaints.filter(c=>c.status=='open');
 const empty=(i,t)=>'<div class=em><b>'+i+'</b>'+t+'</div>';
 const row=(x,a,i,c,extra)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+'</div>'+(extra||'')+(x.address?'<div class=m>📍 '+E(x.address)+'</div>':'')+'<div class=m><a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a> · <a target=_blank rel=noopener href="https://wa.me/91'+E(x.phone)+'">WhatsApp</a></div></div><div class=ac>'+a+'</div></div>';
 /* pending */
@@ -1108,20 +1038,14 @@ const fr=cf.filter(x=>x.seat<=PUBN).map(x=>({x,f:fs(x)})).sort((a,c)=>a.f.s-c.f.
 const G=[['due','Due ho gayi','var(--no)'],['soon','Jaldi due','#f59e0b'],['nr','Fees record nahi','#6b779d'],['ok','Sab theek','var(--ok)']];
 const sv=m=>(j.stats.find(s=>s.mode==m)||{}).s||0,tot=sv('cash')+sv('upi'),cnt=j.stats.reduce((a,s)=>a+s.c,0);
 let h='<div class=sm><div><b>'+rs(tot)+'</b><span>Is mahine ('+cnt+')</span></div><div><b>'+rs(sv('cash'))+'</b><span>Cash</span></div><div><b>'+rs(sv('upi'))+'</b><span>UPI</span></div></div>';
-G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div class=sh><i style="background:'+g[2]+'"></i>'+g[1]+' <em>'+l.length+'</em></div>'+l.map(({x,f},i)=>'<div class=fr><div class=it style="--d:'+Math.min(i,8)*.04+'s"><div class="sb '+f.c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class="m fs '+f.c+'">'+f.t+'</div>'+wst(x)+(x.bal>0?'<div class="m bal">Baaki: '+rs(x.bal)+'</div>':'')+(x.credit>0?'<div class="m crd">Refund credit: '+rs(x.credit)+' (agli fees me se katega)</div>':'')+'<div class=m>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></div></div><div class=ac><button class="btn sm" data-pay='+x.id+' data-k=pay>Fees mili</button>'+(f.c=='due'?'<button class="btn g sm" data-a=inform data-id='+x.id+'>'+(x.inf_for==x.paid_till?'Safe hatao':'Owner ko bataya')+'</button>':'')+(f.c=='due'||f.c=='nr'?'<button class="btn g sm" data-due='+x.id+'>Due receipt</button>':'')+(f.c!='ok'?'<a class="btn g sm" target=_blank rel=noopener href="'+wa(x,f)+'">Reminder</a>':'')+(/demo/i.test(x.name)?'<button class="btn g sm" data-a=remindtest data-id='+x.id+'>🧪 Test</button>':'')+'<button class="btn g sm" data-h='+x.id+'>History</button></div></div><div class=hist id=h'+x.id+(OPEN[x.id]?'':' hidden')+'>'+hist(x.id)+'</div></div>').join('')});
+G.forEach(g=>{const l=fr.filter(r=>r.f.c==g[0]);if(!l.length)return;h+='<div class=sh><i style="background:'+g[2]+'"></i>'+g[1]+' <em>'+l.length+'</em></div>'+l.map(({x,f},i)=>'<div class=fr><div class=it style="--d:'+Math.min(i,8)*.04+'s"><div class="sb '+f.c+'">'+x.seat+'</div><div><b>'+E(x.name)+'</b>'+ptag(x)+'<div class="m fs '+f.c+'">'+f.t+'</div>'+wst(x)+(x.bal>0?'<div class="m bal">Baaki: '+rs(x.bal)+'</div>':'')+'<div class=m>'+lb(x.slots)+' · <a href="tel:'+E(x.phone)+'">'+E(x.phone)+'</a></div></div><div class=ac><button class="btn sm" data-pay='+x.id+' data-k=pay>Fees mili</button>'+(f.c=='due'?'<button class="btn g sm" data-a=inform data-id='+x.id+'>'+(x.inf_for==x.paid_till?'Safe hatao':'Owner ko bataya')+'</button>':'')+(f.c=='due'||f.c=='nr'?'<button class="btn g sm" data-due='+x.id+'>Due receipt</button>':'')+(f.c!='ok'?'<a class="btn g sm" target=_blank rel=noopener href="'+wa(x,f)+'">Reminder</a>':'')+(/demo/i.test(x.name)?'<button class="btn g sm" data-a=remindtest data-id='+x.id+'>🧪 Test</button>':'')+'<button class="btn g sm" data-h='+x.id+'>History</button></div></div><div class=hist id=h'+x.id+(OPEN[x.id]?'':' hidden')+'>'+hist(x.id)+'</div></div>').join('')});
 $('#fe').innerHTML=h+(fr.length?'':empty('💰','Abhi koi confirmed student nahi'));
-/* complaints + absent */
+/* complaints */
 $('#cp').innerHTML=j.complaints.map((c,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+(c.seat||'!')+'</div><div><b>'+E(c.category)+'</b>'+(c.status=='open'?'<span class=tag>open</span>':'')+'<div>'+E(c.message)+'</div><div class=m>'+E(c.name)+' · <a href="tel:'+E(c.phone)+'">'+E(c.phone)+'</a> · '+ago(c.created_at)+'</div></div>'+(c.status=='open'?'<button class="btn sm" data-a=resolve data-id='+c.id+'>Resolved</button>':'')+'</div>').join('')||empty('✨','Koi complaint nahi');
-const abRow=(x,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb w2">'+x.seat+'</div><div><b>'+E(x.name)+'</b><span class="tag">'+(x.date==T?'Aaj':dmy(x.date))+'</span><div class=m>'+lb(x.slots)+' · '+ago(x.created_at)+' bataya</div></div></div>',abN=ab.filter(x=>x.date>=T).reverse(),abP=ab.filter(x=>x.date<T);
-$('#ab').innerHTML=(ab.length?'<p class=mu style="font-size:.84rem;margin:0 0 10px">Absent ka record 1 mahine tak rehta hai, uske baad apne aap hat jata hai.</p>':'')+(abN.length?'<div class=sh><i style="background:#f59e0b"></i>AAJ / AANE WALE <em>'+abN.length+'</em></div>'+abN.map(abRow).join(''):'')+(abP.length?'<div class=sh><i style="background:#94a3b8"></i>PICHHLE 1 MAHINE <em>'+abP.length+'</em></div>'+abP.map((x,i)=>abRow(x,i+abN.length)).join(''):'')||empty('✅','Koi absent nahi');
-const rl=j.refunds||[],rm={ok:'',over:'Zyada din absent – refund nahi',cool:'Pichhla refund abhi liya hua hai – agle 2 mahine nahi',unpaid:'Pehle is mahine ki fees poori jama honi chahiye',exp:'Mahina khatam hone ke 5 din ke andar fees jama nahi hui – refund expire'};
-$('#rfd').innerHTML='<p class=mu style="font-size:.84rem;margin:0 0 12px">12 ghante: 1 se 5 din absent. 24 ghante: 1 se 7 din absent. Paisa wapas nahi hota, agli fees me se katta hai. Ek baar lene ke baad agle 2 mahine nahi. Mahina khatam hone ke 5 din ke andar fees jama ho tabhi refund milta hai.</p>'+(rl.map((r,i)=>'<div class=it style="--d:'+Math.min(i,8)*.05+'s"><div class="sb '+(r.st=='ok'?'c':'w2')+'">'+r.seat+'</div><div><b>'+E(r.name)+'</b><span class=tag>'+(r.slots==7?'24 ghante':'12 ghante')+'</span><div class=m>'+dmy(r.start)+' se '+dmy(r.till)+' · '+r.n+' din absent (max '+r.max+')</div>'+(r.st=='ok'?'<div class="m crd">Refund: '+rs(r.amount)+' (fees '+rs(r.base)+' ÷ 30 × '+r.n+')</div>':'<div class=m>'+rm[r.st]+'</div>')+'</div>'+(r.st=='ok'?'<button class="btn sm" data-a=refund data-q="'+rs(r.amount)+' ka refund credit lagayein?" data-id='+r.cid+'>Refund lagao</button>':'')+'</div>').join('')||empty('✅','Abhi koi refund nahi banta'));
-$('#b7').textContent=rl.filter(r=>r.st=='ok').length;
 const due=fr.filter(r=>r.f.c=='due').length,warn=fr.filter(r=>r.f.c!='ok').length;
-$('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=due;$('#b2').textContent=warn;$('#b5').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;$('#b4').textContent=ab.filter(x=>x.date>=T).length;
+$('#c1').textContent=$('#b1').textContent=pn.length;$('#c2').textContent=due;$('#b2').textContent=warn;$('#b5').textContent=cf.length;$('#c3').textContent=$('#b3').textContent=op.length;
 const bl=j.blocked||[];$('#b6').textContent=bl.length;
 $('#bl').innerHTML=bl.map(x=>'<div class=it><div class="sb nr">⛔</div><div><b style="word-break:break-all">'+E(x.ip.startsWith('d:')?'Phone · Code '+x.ip.slice(2,6):x.ip.replace(/^[an]:/,''))+'</b><div class=m>'+(x.ip.startsWith('a:')?'Galat admin token':'Zyada requests')+' · '+Math.ceil((x.until-Date.now()/1000)/3600)+' ghante baaki</div></div><button class="btn sm" data-a=unblock data-ip="'+E(x.ip)+'">Unblock</button></div>').join('')||empty('🛡️','Koi blocked nahi');
-$('#c4').textContent=rl.filter(r=>r.st=='ok').length;
 const sm={};b.filter(x=>x.seat<=PUBN).forEach(x=>{(sm[x.seat]=sm[x.seat]||[]).push(x)});let nb=0,sh='';
 for(let n=1;n<=PUBN;n++){const l=sm[n]||[],c=l.filter(x=>x.status=='confirmed'),p=l.filter(x=>x.status=='pending');let cl='',tx='Khali';
 if(c.length){nb++;const mk=c.reduce((a,x)=>a|x.slots,0);cl=mk>=3?'b':'p';tx=mk==7?'24h':mk==3?'12h':'6h';if(c.some(x=>fs(x).c=='due'))cl='d'}else if(p.length){cl='q';tx='Pending'}
@@ -1137,17 +1061,17 @@ function mo(h){$('#md').innerHTML=h;$('#ov').classList.add('on');$('#md').classL
 function mc(){$('#ov').classList.remove('on');$('#md').classList.remove('on');document.body.classList.remove('lock')}
 $('#ov').onclick=mc;addEventListener('keydown',e=>{if(e.key=='Escape')mc()});
 const endM=on=>{const[y,m,d]=on.split('-').map(Number),l=new Date(Date.UTC(y,m+1,0)).getUTCDate();return new Date(Date.UTC(y,m,Math.min(d,l))).toISOString().slice(0,10)},MNm=['January','February','March','April','May','June','July','August','September','October','November','December'],mn=i=>MNm[+i.slice(5,7)-1]+' '+i.slice(0,4);
-function pcalc(set){const x=D.bookings.find(b=>b.id==PX.id),on=$('#pd2').value||D.today,late=!!(x.paid_till&&x.paid_till<on),first=!x.paid_till,off=first&&x.offer&&OF[x.slots]!=PR[x.slots],b1=(off?OF:PR)[x.slots]||400,cr=+x.credit||0,bal=+x.bal||0;
+function pcalc(set){const x=D.bookings.find(b=>b.id==PX.id),on=$('#pd2').value||D.today,late=!!(x.paid_till&&x.paid_till<on),first=!x.paid_till,off=first&&x.offer&&OF[x.slots]!=PR[x.slots],b1=(off?OF:PR)[x.slots]||400,bal=+x.bal||0;
 if(PX.kind=='m2'&&!late)PX.kind='m1';if(PX.kind=='bal'&&!bal)PX.kind='m1';
 const m2=$('#k2');if(m2)m2.hidden=!late;$$('#kseg button').forEach(b=>b.classList.toggle('on',b.dataset.k2==PX.kind));
 let need,t;if(PX.kind=='bal'){need=bal;t='Sirf pichhla baaki jama hoga. Seat ki date nahi badlegi.'}
-else{need=bal+(b1-Math.min(cr,b1))+(PX.kind=='m2'?(PR[x.slots]||400):0);t=PX.kind=='m2'?'2 mahine: '+mn(x.paid_till)+' + '+mn(on)+'. Seat '+dmy(endM(on))+' tak.':'Fees '+dmy(on)+' se '+dmy(endM(on))+' tak chalegi (1 mahina)'}
+else{need=bal+b1+(PX.kind=='m2'?(PR[x.slots]||400):0);t=PX.kind=='m2'?'2 mahine: '+mn(x.paid_till)+' + '+mn(on)+'. Seat '+dmy(endM(on))+' tak.':'Fees '+dmy(on)+' se '+dmy(endM(on))+' tak chalegi (1 mahina)'}
 PX.need=need;if(set)$('#pa').value=need;$('#pv').textContent=t;pshort()}
 function pshort(){const a=Math.round(+$('#pa').value)||0,n=PX.need||0,e=$('#pv2');if(!e)return;e.textContent=a>0&&a<n?'Baaki rahega '+rs(n-a)+' (baad me jama kar sakte hain)':(a>n&&n>0?'Dhyan do: fees '+rs(n)+' hai, aap '+rs(a)+' daal rahe hain. Receipt me poora '+rs(a)+' aayega.':'');e.hidden=!e.textContent}
 function pvw(){pcalc(0)}
-function openPay(id,k){const x=D.bookings.find(b=>b.id==id);if(!x)return;PX={id,k,kind:'m1'};PM='cash';const bal=+x.bal||0,cr=+x.credit||0,exp=x.paid_till&&x.paid_till<D.today;if(bal>0&&!exp)PX.kind='bal';
+function openPay(id,k){const x=D.bookings.find(b=>b.id==id);if(!x)return;PX={id,k,kind:'m1'};PM='cash';const bal=+x.bal||0,exp=x.paid_till&&x.paid_till<D.today;if(bal>0&&!exp)PX.kind='bal';
 mo('<h2>'+(k=='confirm'?'Confirm + fees':'Fees mili')+'</h2><div class=chips><span>Seat '+x.seat+'</span><span>'+E(x.name)+'</span><span>'+lb(x.slots)+'</span></div>'+
-(bal>0?'<div class="hint bal">Pichhla baaki: '+rs(bal)+'</div>':'')+(cr>0?'<div class="hint crd">Refund credit '+rs(cr)+' is fees me se kat jayega</div>':'')+
+(bal>0?'<div class="hint bal">Pichhla baaki: '+rs(bal)+'</div>':'')+
 (x.paid_till?'<label>Kya jama ho raha hai</label><div class=mseg id=kseg><button data-k2=bal'+(bal>0?'':' hidden')+'>Sirf baaki</button><button data-k2=m1>1 mahina</button><button data-k2=m2 id=k2>2 mahine</button></div>':'')+
 '<label for=pa>Kitne rupaye mile (₹)</label><input id=pa type=number inputmode=numeric min=1><div class=hint id=pv2 hidden style="color:var(--no);font-weight:700"></div>'+
 '<label>Kaise mile</label><div class=mseg><button class=on data-m=cash>Cash</button><button data-m=upi>UPI</button></div>'+
@@ -1170,11 +1094,11 @@ const[ok,j]=await api(PX.k=='confirm'?'confirm':'pay',body);if(!ok){$('#pe').tex
 mc();toast(sv?rs(a)+' mile'+(j.till?' · '+dmy(j.till)+' tak':''):'Seat confirm ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id);return}
 const b=t.closest('[data-a]');if(!b)return;if(b.dataset.q&&!confirm(b.dataset.q))return;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api(b.dataset.a,{id:+b.dataset.id,ip:b.dataset.ip});if(!ok){toast(j.error||'Error',1);b.disabled=0;b.classList.remove('ld');return}
-toast({free:'Seat free ho gayi',resolve:'Complaint resolved ✓',undopay:'Payment undo ho gayi',unblock:'Unblock ho gaya',inform:'Update ho gaya ✓',remindtest:'Telegram check kijiye ✓',refund:'Refund credit lag gaya ✓'}[b.dataset.a]||'Done');rf(true)});
+toast({free:'Seat free ho gayi',resolve:'Complaint resolved ✓',undopay:'Payment undo ho gayi',unblock:'Unblock ho gaya',inform:'Update ho gaya ✓',remindtest:'Telegram check kijiye ✓'}[b.dataset.a]||'Done');rf(true)});
 $('#rs').onclick=async()=>{const b=$('#rs'),v=+$('#t').value,md=$('#md2').value;b.disabled=1;b.classList.add('ld');
 const[ok,j]=await api('book',{seat:$('#s').value,plan:v==3?'24h':v==2?'12h':'6h',slot:v,name:$('#n').value,phone:$('#p').value,address:$('#ad').value,amount:md?$('#am').value:0,mode:md});b.disabled=0;b.classList.remove('ld');
 if(!ok){$('#e2').textContent=j.error||'Error';return}$('#e2').textContent='';['s','n','p','ad'].forEach(i=>$('#'+i).value='');hintA();toast('Seat reserve ho gayi ✓');rf(true);if(j.pay_id)receipt(j.pay_id)};
-function find(){const v=$('#q').value.trim().toLowerCase();$$('#pd .it,#cf .it,#cp .it,#ab .it,#fe .fr').forEach(el=>{const t=el.querySelector('.it')||el,sb=t.querySelector('.sb'),m=!v||(/^\\d{1,2}$/.test(v)?sb&&sb.textContent==v:el.textContent.toLowerCase().includes(v));el.style.display=m?'':'none'})}
+function find(){const v=$('#q').value.trim().toLowerCase();$$('#pd .it,#cf .it,#cp .it,#fe .fr').forEach(el=>{const t=el.querySelector('.it')||el,sb=t.querySelector('.sb'),m=!v||(/^\\d{1,2}$/.test(v)?sb&&sb.textContent==v:el.textContent.toLowerCase().includes(v));el.style.display=m?'':'none'})}
 $('#q').oninput=find;
 function go(p){const b=$('#tabs button[data-p='+p+']');if(b)b.click()}
 document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){$('#q').value='';find();go(g.dataset.go);return}
