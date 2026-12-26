@@ -693,12 +693,12 @@ section{padding:56px 0 0}
 .hall .tp{text-align:center;font-size:.72rem;font-weight:800;letter-spacing:.14em;color:var(--mu);margin-bottom:6px}
 .row{display:flex;gap:clamp(4px,1.4vw,10px);justify-content:center;margin:clamp(7px,2vw,12px) 0}.ai{flex:0 0 clamp(8px,4vw,30px)}
 .seat{position:relative;flex:1;max-width:76px;min-width:0;display:flex;flex-direction:column;align-items:center;padding:4px 2px 5px;border:1px solid #2b3541;border-radius:8px;background:#202832;color:#F1F3F5;font:inherit;cursor:pointer;transition:transform .2s var(--ease),border-color .2s,background .2s}
-.seat i{width:100%;aspect-ratio:11/14;background:url(/chair-free.webp) center/contain no-repeat}
+.seat i{width:100%;aspect-ratio:11/14;background:url(/chair-free-sm.webp) center/contain no-repeat}
 .seat span{font-weight:800;font-size:.85rem;line-height:1.2}.seat:after{content:"Khali";font-size:.6rem;color:#8fc7a8}
-.seat.pend i{background-image:url(/chair-pend.webp)}.seat.pend:after{content:"Pending";color:#d9b375}
-.seat.busy i{background-image:url(/chair-busy.webp)}.seat.busy:after{content:"Bhari";color:#A8B1BC}
+.seat.pend i{background-image:url(/chair-pend-sm.webp)}.seat.pend:after{content:"Pending";color:#d9b375}
+.seat.busy i{background-image:url(/chair-busy-sm.webp)}.seat.busy:after{content:"Bhari";color:#A8B1BC}
 .seat.part{border-color:#C39A5B}.seat.part:after{content:"Aadha";color:#d9b375}
-.seat.sel{background:#263746;border-color:#B08A3E}.seat.sel i{background-image:url(/chair-sel.webp)}.seat.sel:after{content:"Chuni";color:#b5cedd}
+.seat.sel{background:#263746;border-color:#B08A3E}.seat.sel i{background-image:url(/chair-sel-sm.webp)}.seat.sel:after{content:"Chuni";color:#b5cedd}
 .seat:hover{transform:translateY(-3px);border-color:#B08A3E}.seat:active{transform:scale(.96)}
 .wv .seat{animation:pop .55s cubic-bezier(.3,1.6,.5,1) both;animation-delay:var(--d)}
 @keyframes pop{from{opacity:0;transform:scale(.3) translateY(14px)}}
@@ -790,7 +790,14 @@ nav .br,nav .br small,nav.sc .br{color:#17213A}
 footer{background:#17213A;color:#F5F2EA}
 .bn{grid-template-columns:repeat(4,1fr)!important}
 ${THEME}
-</style></head><body>
+.hd .seat i{background-image:url(/chair-free.webp)}.hd .seat.pend i{background-image:url(/chair-pend.webp)}.hd .seat.busy i{background-image:url(/chair-busy.webp)}.hd .seat.sel i{background-image:url(/chair-sel.webp)}
+</style></head><body><script>
+addEventListener('load',function(){
+var c=navigator.connection||{},n=navigator;
+if(c.saveData||/2g|3g/.test(c.effectiveType||'')||(c.downlink&&c.downlink<1.5)||n.deviceMemory<=4||n.hardwareConcurrency<=2||performance.now()>4000)return;
+Promise.all(['free','pend','busy','sel'].map(function(k){return new Promise(function(ok,no){var i=new Image();i.onload=ok;i.onerror=no;i.src='/chair-'+k+'.webp';});})).then(function(){document.documentElement.classList.add('hd');},function(){});
+});
+</script>
 <div id="sp" aria-label="Loading"><div class="sp-in"><div class="sp-w"><div class="sp-c"><img src="/logo.png" alt="The Success Path Library" width="900" height="521"></div></div>
 <div class="sp-t">Success ki raah, yahin se ✦</div><div class="sp-b"><i></i></div></div></div>
 
